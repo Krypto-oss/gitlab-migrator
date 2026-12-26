@@ -1,0 +1,10 @@
+[forgejo]
+# Change this for each destination. No server URL is hardcoded in the program.
+url = "https://forgejo.example.com"
+api_base = "/api/v1"
+token_env = "FORGEJO_TOKEN"
+verify_tls = true
+
+[migration]
+# Keep work data outside the source backup.
+work_dir = "./work"
