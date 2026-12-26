@@ -38,7 +38,7 @@ gitlab-migrator inspect /path/to/*_gitlab_backup.tar
 # Extract repository, wiki, and snippet bundle/ref payloads
 gitlab-migrator extract-repositories /path/to/backup.tar --output ./work/repositories
 
-# Check the configured Forgejo server
+# Unpack nested LFS and uploads archives locally (does not upload them)\ngitlab-migrator extract-auxiliary /path/to/backup.tar --output ./work/auxiliary\n\n# Check the configured Forgejo server
 export FORGEJO_URL=https://forgejo.example.com
 export FORGEJO_TOKEN='...'
 gitlab-migrator forgejo-check
@@ -68,7 +68,7 @@ Then run `gitlab-migrator --config migrator.toml forgejo-check`.
 | Command | Purpose |
 |---|---|
 | `inspect` | List backup metadata and relevant archive components |
-| `extract-repositories` | Extract repository, wiki, and snippet Gitaly bundle/ref payloads and reconstruct available full snapshots |
+| `extract-repositories` | Extract repository, wiki, and snippet Gitaly bundle/ref payloads and reconstruct available full snapshots |\n| `extract-auxiliary` | Safely unpack nested LFS and uploads TAR.GZ members into separate local directories |
 | `forgejo-check` | Verify server identity/version and token authentication |
 
 ## Roadmap
