@@ -31,7 +31,7 @@ The hashed path alone does not identify the GitLab project namespace/name. The d
 
 ## LFS and uploads
 
-The listing confirms top-level `lfs.tar.gz` and `uploads.tar.gz` members. The current extractor does **not** unpack these nested archives or migrate their contents. LFS transfer must be implemented as a separate safe extraction and object-association phase; uploads require their own metadata mapping.
+The listing confirms top-level `lfs.tar.gz` and `uploads.tar.gz` members. The CLI can now unpack these nested archives locally with the extract-auxiliary command. It rejects unsafe paths and non-regular entries, and writes files beneath separate lfs/ and uploads/ directories. This is extraction only: LFS object association/transfer and uploads metadata mapping are not implemented yet.
 
 References:
 - [GitLab Gitaly backup format](https://gitlab.com/gitlab-org/gitaly/-/blob/master/doc/gitaly-backup.md)
