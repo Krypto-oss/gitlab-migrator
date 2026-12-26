@@ -7,7 +7,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from .archive import extract_repository_payloads, inspect_archive
+from .archive import extract_auxiliary_archives, extract_repository_payloads, inspect_archive
 from .config import load_config
 from .forgejo import ForgejoClient
 from .gitaly import reconstruct
@@ -22,6 +22,9 @@ def build_parser() -> argparse.ArgumentParser:
     extract = sub.add_parser("extract-repositories", help="Extract and reconstruct Gitaly repository bundles")
     extract.add_argument("archive")
     extract.add_argument("--output", required=True, help="Working directory for extracted/reconstructed repos")
+    auxiliary = sub.add_parser("extract-auxiliary", help="Safely extract nested LFS and uploads archives")
+    auxiliary.add_argument("archive")
+    auxiliary.add_argument("--output", required=True, help="Working directory for extracted LFS/uploads files")
     check = sub.add_parser("forgejo-check", help="Check Forgejo 15.0+ API connectivity and authentication")
     return parser
 
@@ -42,6 +45,9 @@ def main() -> int:
                 "repositories": [str(p) for p in repos],
                 "note": "Only full 001 bundle snapshots are reconstructed in this initial version; incremental chains are skipped.",
             }, indent=2))
+        elif args.command == "extract-auxiliary":
+            extracted = extract_auxiliary_archives(args.archive, args.output)
+            print(json.dumps({kind: {"files": len(paths), "paths": [str(p) for p in paths]} for kind, paths in extracted.items()}, indent=2))
         elif args.command == "forgejo-check":
             config = load_config(args.config)
             version, user = ForgejoClient(config.forgejo).check()
