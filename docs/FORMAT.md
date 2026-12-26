@@ -1,21 +1,38 @@
 # GitLab backup format notes
 
-The provided GitLab 19.4.0 archive uses Gitaly pointer-layout paths. A repository is represented by a path ending in `.git/<backup-id>/001.bundle` and its companion `001.refs`. Wiki repositories use the corresponding `.wiki.git` path.
+The supplied GitLab 19.4.0 listing shows a Gitaly pointer-layout backup. Project repositories are stored under `repositories/default/@hashed/`; snippets are stored separately under `repositories/default/@snippets/`. Repository manifests appear under `repositories/manifests/`.
 
-GitLab's Gitaly backup documentation describes `001.refs` as a `git-show-ref`-format list and the bundle as a Git bundle generated from the listed refs. A full bundle can therefore be checked with `git bundle verify` and cloned as a bare repository. Incremental backups use later numbered bundles and exclude prior ref tips; they must be applied in order. The current reconstruction code intentionally skips numbered increments other than `001` rather than silently producing incomplete repositories.
+## Observed payloads
 
-The archive's hashed path alone does not identify the GitLab project namespace/name. The database dump is required to map hashed repository paths to projects, groups, users, snippets, and merge requests. This project has not yet implemented that database import/mapping phase.
+The supplied text listing contains:
+
+| Payload | Entries observed |
+|---|---:|
+| Project `001.bundle` files | 70 |
+| Project `001.refs` files | 74 |
+| Wiki `001.bundle` files | 0 |
+| Wiki `001.refs` files | 74 |
+| Snippet `001.bundle` files | 7 |
+| Snippet `001.refs` files | 7 |
+| Project manifest TOML files | 149 |
+| Snippet manifest TOML files | 7 |
+
+It also lists `db/database.sql.gz`, `uploads.tar.gz`, and `lfs.tar.gz`.
+
+**Important:** The listing contains wiki repository directories and refs but no wiki bundle files. We must not assume the wiki Git history/content is recoverable from these entries. The database dump and manifest TOML contents have not yet been parsed, so their exact mapping fields remain to be confirmed.
+
+## Gitaly bundle handling
+
+A repository payload is represented by a path ending in `.git/<backup-id>/001.bundle` and its companion `001.refs`. Wiki repositories use the corresponding `.wiki.git` path; snippets use the `@snippets` storage root.
+
+A full bundle can be checked with `git bundle verify` and cloned as a bare repository. Incremental backups use later numbered bundles and exclude prior ref tips; they must be applied in order. The current reconstruction code intentionally skips numbered increments other than `001` rather than silently producing incomplete repositories.
+
+The hashed path alone does not identify the GitLab project namespace/name. The database dump is required to map hashed repository paths to projects, groups, users, snippets, and merge requests. Repository manifest TOML files may provide additional mapping or storage metadata and need to be parsed before the migration planner is finalized.
+
+## LFS and uploads
+
+The listing confirms top-level `lfs.tar.gz` and `uploads.tar.gz` members. The current extractor does **not** unpack these nested archives or migrate their contents. LFS transfer must be implemented as a separate safe extraction and object-association phase; uploads require their own metadata mapping.
 
 References:
 - [GitLab Gitaly backup format](https://gitlab.com/gitlab-org/gitaly/-/blob/master/doc/gitaly-backup.md)
-- [Forgejo v15 admin/API configuration documentation](https://forgejo.org/docs/v15.0/)
-
-## Expected follow-up inspection
-
-Run:
-
-```bash
-tar -tf BACKUP.tar | grep -Ei '(^|/)(lfs|snippets|uploads|repositories/manifests)|\.wiki\.git|database\.sql'
-```
-
-This identifies additional archive components. LFS data may be a top-level `lfs.tar.gz` member rather than a path containing `lfs` under `repositories/`.
+- [Forgejo v15 documentation](https://forgejo.org/docs/v15.0/)
