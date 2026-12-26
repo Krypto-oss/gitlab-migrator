@@ -2,20 +2,22 @@
 
 Offline-first migration tooling for GitLab backup archives. The destination is configurable; no GitLab container or running GitLab instance is required.
 
-> **Status: early implementation.** The current CLI safely inspects GitLab backup archives, reconstructs Gitaly bundle snapshots (including wiki bundles), and checks a Forgejo 15.0+ API endpoint. Database-backed project/user/group/MR conversion, LFS object transfer, and snippet conversion are planned next and are not yet implemented. Do not treat this release as a complete migration tool.
+> **Status: early implementation.** The current CLI safely inspects GitLab backup archives, extracts Gitaly bundle/ref payloads (including snippet paths when present), reconstructs available full bundle snapshots, and checks a Forgejo 15.0+ API endpoint. Database-backed project/user/group/MR conversion, LFS object transfer, uploads, and end-to-end snippet conversion are not yet implemented. Do not treat this release as a complete migration tool.
 
-## Supported input discovered so far
+## Archive layout confirmed from the supplied GitLab 19.4.0 listing
 
-The initial target is GitLab **19.4.0** backup archives containing entries such as:
+The supplied listing contains:
 
-```
-db/database.sql.gz
-repositories/default/@hashed/.../<project>.git/<backup-id>/001.refs
-repositories/default/@hashed/.../<project>.git/<backup-id>/001.bundle
-repositories/default/@hashed/.../<project>.wiki.git/<backup-id>/001.bundle
-```
+- `db/database.sql.gz`
+- Hashed project repository paths under `repositories/default/@hashed/`
+- Separate wiki repository paths ending in `.wiki.git`
+- Snippet repositories under `repositories/default/@snippets/`
+- Repository manifests under `repositories/manifests/`
+- Top-level `uploads.tar.gz` and `lfs.tar.gz`
 
-Gitaly pointer-layout `.bundle` files are reconstructed with Git's bundle support. The adjacent `.refs` file is validated and used as a consistency check. A project ID/path mapping is needed to associate hashed repositories with GitLab projects; that comes from the database phase.
+The listing shows 70 project `001.bundle` files and 7 snippet `001.bundle` files. It shows 74 project `001.refs` files, 74 wiki `001.refs` files, and 7 snippet `001.refs` files. **No wiki `001.bundle` files appear in the supplied listing**, so wiki contents cannot currently be reconstructed from the listed payloads. This is a listing-level observation, not a verification of the archive's actual bytes.
+
+Gitaly pointer-layout bundles are reconstructed with Git's bundle support. The adjacent `.refs` file is validated as a consistency check. A project ID/path mapping is needed to associate hashed repositories with GitLab projects; that mapping must be derived from the database dump and/or manifests.
 
 ## Requirements
 
@@ -33,7 +35,7 @@ pip install -e .
 # Inspect archive structure without extracting it
 gitlab-migrator inspect /path/to/*_gitlab_backup.tar
 
-# Extract repository and wiki bundles into a working directory
+# Extract repository, wiki, and snippet bundle/ref payloads
 gitlab-migrator extract-repositories /path/to/backup.tar --output ./work/repositories
 
 # Check the configured Forgejo server
@@ -51,7 +53,7 @@ token_env = "FORGEJO_TOKEN"
 api_base = "/api/v1"
 ```
 
-Then run `gitlab-migrator forgejo-check --config migrator.toml`.
+Then run `gitlab-migrator --config migrator.toml forgejo-check`.
 
 ## Safety
 
@@ -66,16 +68,18 @@ Then run `gitlab-migrator forgejo-check --config migrator.toml`.
 | Command | Purpose |
 |---|---|
 | `inspect` | List backup metadata and relevant archive components |
-| `extract-repositories` | Rebuild Gitaly repository and wiki bundles as bare Git repositories |
+| `extract-repositories` | Extract repository, wiki, and snippet Gitaly bundle/ref payloads and reconstruct available full snapshots |
 | `forgejo-check` | Verify server identity/version and token authentication |
 
 ## Roadmap
 
-1. Read-only PostgreSQL dump import and GitLab project/group/user mapping.
-2. Forgejo organization, team, user, and repository creation with an explicit mapping file.
-3. Git LFS object extraction and transfer.
-4. Snippets as standalone snippet repositories.
-5. Merge requests as Forgejo pull requests, preserving descriptions, state, labels, and comments where the APIs permit.
-6. Dry-run plan, resumable checkpoints, idempotency, and post-migration validation.
+1. Read-only database import and GitLab project/group/user/snippet/MR mapping.
+2. Parse repository manifests and reconcile them with database records.
+3. Forgejo organization, team, user, and repository creation with an explicit mapping file.
+4. Git LFS object extraction and transfer; handle `lfs.tar.gz`.
+5. Upload migration where a compatible destination representation exists.
+6. Snippets as standalone snippet repositories.
+7. Merge requests as Forgejo pull requests, preserving descriptions, state, labels, and comments where the APIs permit.
+8. Dry-run plan, resumable checkpoints, idempotency, and post-migration validation.
 
 See [docs/FORMAT.md](docs/FORMAT.md) for the archive format notes.
