@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gitlab-forgejo-migrator"
+version = "0.1.0"
+description = "Offline-first GitLab backup to Forgejo migration tooling"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+gitlab-migrator = "gitlab_migrator.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gitlab_migrator*"]
