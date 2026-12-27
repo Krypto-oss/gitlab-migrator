@@ -176,10 +176,14 @@ class MigratorApp(ctk.CTk):
                     self._log("Repository creation and Git ref push stages completed. Check the report for skipped items and remaining migration categories.")
                     self.progress.stop()
                     self.run_button.configure(state="normal")
+                    destination = payload.get("stages", {}).get("destination", {})
+                    created = len(destination.get("organizations_created", [])) + len(destination.get("repositories_created", []))
+                    pushed = len(destination.get("repositories_pushed", []))
+                    skipped = len(destination.get("repositories_skipped", []))
                     messagebox.showinfo(
                         "Pipeline finished",
-                        "Supported local stages completed. No Forgejo objects were created.\n\n"
-                        f"Report: {payload['report_path']}",
+                        f"Pipeline finished. Created {created} Forgejo objects, pushed {pushed} repositories, and skipped {skipped}.\\n\\n"
+                        f"Migration is not complete; see the report for remaining work.\\n\\nReport: {payload['report_path']}",
                     )
                 elif kind == "error":
                     self._log(f"ERROR: {payload}")
