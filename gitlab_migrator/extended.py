@@ -42,7 +42,7 @@ def _ensure_api_file(client, owner: str, repo: str, path: str, content: str, mes
     return "created"
 
 
-def validate_destination_names(mapping: dict) -> dict:
+def validate_destination_names(mapping: dict, user_mapping: list[dict] | None = None) -> dict:
     """Detect deterministic namespace/repository collisions before any remote writes."""
     namespaces = {int(item["id"]): item for item in mapping.get("namespaces", [])
                   if item.get("id") is not None}
@@ -62,6 +62,11 @@ def validate_destination_names(mapping: dict) -> dict:
         root_cache[int(ident)] = current
         return current
 
+    mapped_users = {
+        int(item["gitlab_user_id"]): str(item.get("forgejo_username") or "")
+        for item in (user_mapping or [])
+        if item.get("gitlab_user_id") is not None
+    }
     names, org_sources, planned = {}, {}, []
     for project in mapping.get("projects", []):
         namespace_id = project.get("namespace_id")
@@ -83,11 +88,13 @@ def validate_destination_names(mapping: dict) -> dict:
                     nested = segments[1:]
                 repo = _forgejo_slug("-".join(nested + [str(project.get("path") or project.get("id"))]))
             else:
-                owner = "<forgejo-user>"
+                owner_id = int(namespace.get("owner_id") or project.get("creator_id") or 0)
+                owner = mapped_users.get(owner_id) or f"<unmapped-user-{owner_id}>"
                 segments = [part for part in str(project.get("namespace_path") or "").split("/") if part]
                 repo = _forgejo_slug("-".join(segments[1:] + [str(project.get("path") or project.get("id"))]))
         else:
-            owner = "<forgejo-user>"
+            owner_id = int(project.get("creator_id") or 0)
+            owner = mapped_users.get(owner_id) or f"<unmapped-user-{owner_id}>"
             repo = _forgejo_slug(str(project.get("path") or project.get("id")))
         key = f"{owner.lower()}/{repo.lower()}"
         if key in names:
@@ -97,7 +104,9 @@ def validate_destination_names(mapping: dict) -> dict:
 
     for snippet in mapping.get("snippets", []):
         repo = _forgejo_slug(f"gitlab-snippet-{snippet.get('id')}")
-        key = f"<forgejo-user>/{repo}"
+        owner_id = int(snippet.get("author_id") or 0)
+        owner = mapped_users.get(owner_id) or f"<unmapped-user-{owner_id}>"
+        key = f"{owner.lower()}/{repo}"
         if key in names:
             raise ValueError(f"Forgejo destination collision: snippet {snippet.get('id')} conflicts with {names[key]} at {key}")
         names[key] = f"snippet:{snippet.get('id')}"
@@ -151,13 +160,19 @@ def build_migration_plan(mapping: dict, bare_root: str | Path, auxiliary_root: s
     }
 
 
-def migrate_snippets(mapping: dict, bare_root: str | Path, client, progress=None) -> dict:
+def migrate_snippets(mapping: dict, bare_root: str | Path, client, progress=None,
+                    user_mapping: list[dict] | None = None) -> dict:
     """Publish each recoverable GitLab snippet as its own Forgejo repository."""
     root = Path(bare_root).resolve()
     version, user = client.check()
     if not isinstance(user, dict) or not user.get("login"):
         raise ForgejoAPIError("Forgejo token must identify the current user")
-    owner = str(user["login"])
+    admin_login = str(user["login"])
+    mapped_users = {
+        int(item["gitlab_user_id"]): str(item.get("forgejo_username") or "")
+        for item in (user_mapping or [])
+        if item.get("gitlab_user_id") is not None
+    }
     created, reused, pushed, skipped = [], [], [], []
     for index, snippet in enumerate(mapping.get("snippets", []), 1):
         matches = snippet.get("manifest_matches") or []
@@ -167,8 +182,14 @@ def migrate_snippets(mapping: dict, bare_root: str | Path, client, progress=None
         if local is None:
             skipped.append({"snippet_id": snippet.get("id"), "reason": "snippet repository not reconstructed"})
             continue
+        author_id = int(snippet.get("author_id") or 0)
+        owner = mapped_users.get(author_id)
+        if not owner:
+            skipped.append({"snippet_id": snippet.get("id"),
+                            "reason": f"no Forgejo user mapping for GitLab snippet author {author_id}"})
+            continue
         name = _forgejo_slug(f"gitlab-snippet-{snippet.get('id')}")
-        data, was_created = client.ensure_repository(
+        data, was_created = client.ensure_user_repository(
             owner, name, str(snippet.get("description") or snippet.get("title") or ""),
             private=str(snippet.get("visibility_level") or "0") != "20",
         )
@@ -178,7 +199,7 @@ def migrate_snippets(mapping: dict, bare_root: str | Path, client, progress=None
             client.config.url.rstrip("/") + "/" + urllib.parse.quote(owner, safe="") +
             "/" + urllib.parse.quote(name, safe="")
         )
-        client.push_repository(local, str(clone_url), owner)
+        client.push_repository(local, str(clone_url), admin_login)
         pushed.append(full_name)
         metadata = (
             f"# {snippet.get('title') or name}\n\n"
