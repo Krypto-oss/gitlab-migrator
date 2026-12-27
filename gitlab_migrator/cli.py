@@ -46,6 +46,8 @@ def build_parser() -> argparse.ArgumentParser:
     pipeline.add_argument("--output", required=True, help="Working directory")
     pipeline.add_argument("--apply", action="store_true",
                           help="Perform Forgejo writes; without this flag run local-only dry-run")
+    push = sub.add_parser("push-existing", help="Push existing artifacts without re-extracting or rebuilding")
+    push.add_argument("--work-dir", required=True, help="Existing migration working directory")
     return parser
 
 
@@ -82,6 +84,9 @@ def main() -> int:
             config = load_config(args.config)
             version, user = ForgejoClient(config.forgejo).check()
             output = {"forgejo_version": version, "authenticated_user": user}
+        elif args.command == "push-existing":
+            config = load_config(args.config)
+            output = push_existing_pipeline(args.work_dir, ForgejoClient(config.forgejo))
         elif args.command == "run":
             client = None
             if args.apply:
