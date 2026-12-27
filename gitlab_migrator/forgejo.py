@@ -106,6 +106,41 @@ class ForgejoClient:
         created = self.request(endpoint, "POST", body)
         return created, True
 
+    def push_lfs(self, local_repo: str | Path, clone_url: str, username: str) -> None:
+        """Upload all referenced LFS objects using the same ephemeral askpass flow."""
+        token = self.config.token
+        if not token:
+            raise ForgejoAPIError("A Forgejo API token is required to push LFS objects")
+        repo = Path(local_repo).resolve()
+        with tempfile.TemporaryDirectory(prefix="gitlab-forgejo-lfs-askpass-") as temp_dir:
+            helper = Path(temp_dir) / "askpass.py"
+            helper.write_text(
+                "import os, sys\n"
+                "prompt = sys.argv[1].lower() if len(sys.argv) > 1 else ''\n"
+                "print(os.environ['FORGEJO_GIT_USERNAME'] if 'username' in prompt else os.environ['FORGEJO_GIT_TOKEN'])\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env.update({
+                "GIT_ASKPASS": f'"{sys.executable}" "{helper}"',
+                "GIT_TERMINAL_PROMPT": "0",
+                "FORGEJO_GIT_USERNAME": username,
+                "FORGEJO_GIT_TOKEN": token,
+            })
+            subprocess.run(["git", "remote", "add", "forgejo-migration-lfs", clone_url],
+                           cwd=repo, env=env, check=True, capture_output=True, text=True)
+            try:
+                result = subprocess.run(
+                    ["git", "lfs", "push", "--all", "forgejo-migration-lfs"],
+                    cwd=repo, env=env, check=False, capture_output=True, text=True,
+                )
+                if result.returncode:
+                    detail = (result.stderr or result.stdout).replace(token, "[REDACTED]")
+                    raise RuntimeError(f"Git LFS push failed for {repo.name}: {detail.strip()}")
+            finally:
+                subprocess.run(["git", "remote", "remove", "forgejo-migration-lfs"],
+                               cwd=repo, env=env, check=False, capture_output=True, text=True)
+
     def push_repository(self, local_repo: str | Path, clone_url: str, username: str) -> None:
         """Push branches and tags using a temporary askpass script; token stays in env."""
         token = self.config.token
@@ -201,6 +236,7 @@ def migrate_repositories(
     reused_repos: list[str] = []
     pushed_repos: list[str] = []
     skipped_repos: list[dict] = []
+    project_destinations: dict[str, dict] = {}
     seen_destinations: set[str] = set()
     bare = Path(bare_root).resolve()
 
@@ -282,6 +318,12 @@ def migrate_repositories(
             progress("push", f"Pushing {index}/{len(mapping.get('projects', []))}: {full_name}")
         client.push_repository(local_repo, str(clone_url), login)
         pushed_repos.append(full_name)
+        project_destinations[str(project.get("id"))] = {
+            "owner": owner, "repo": repo_name, "full_name": full_name,
+            "clone_url": str(clone_url), "username": login,
+            "repository_path": repository_path, "wiki_repository_path": project.get("wiki_repository_path"),
+            "storage": storage,
+        }
 
     return {
         "forgejo_version": version,
@@ -291,5 +333,6 @@ def migrate_repositories(
         "repositories_reused": reused_repos,
         "repositories_pushed": pushed_repos,
         "repositories_skipped": skipped_repos,
-        "note": "Push transfers Git branches and tags. Existing remote-only refs are not deleted; user accounts, snippets, wikis, LFS objects, and merge requests are handled by separate stages.",
+        "project_destinations": project_destinations,
+        "note": "Push transfers Git branches and tags. Existing remote-only refs are not deleted.",
     }
