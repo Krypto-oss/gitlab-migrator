@@ -205,7 +205,7 @@ def map_database_to_manifests(archive: str | Path, manifest_report: dict[str, An
             "repository_storage": row.get("repository_storage") or "default",
             "default_branch": row.get("default_branch"), "repository_path": repo_path,
             "wiki_repository_path": repo_path[:-4] + ".wiki.git",
-            "manifest_matches": matches,
+            "manifest_matches": manifest_by_path.get(repo_path, []),
         })
 
     snippets = []
@@ -230,7 +230,7 @@ def map_database_to_manifests(archive: str | Path, manifest_report: dict[str, An
             "author": users.get(_as_int(row.get("author_id"))),
             "project_id": _as_int(row.get("project_id")),
             "visibility_level": row.get("visibility_level"), "repository_path": repo_path,
-            "manifest_matches": manifest_by_path.get(repo_path, []),
+            "manifest_matches": matches,
         })
 
     merge_requests = []
