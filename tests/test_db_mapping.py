@@ -27,9 +27,10 @@ COPY public.projects (id, name, path, description, namespace_id, creator_id, vis
 COPY public.snippets (id, title, file_name, description, author_id, project_id, visibility_level, created_at, updated_at) FROM stdin;
 99\tUseful snippet\thello.py\tA snippet\t7\t\\N\t20\t2025-01-01\t2025-01-02
 \\.
-COPY public.merge_requests (id, iid, project_id, title, description, state, source_branch, target_branch, author_id, assignee_id, created_at, updated_at, merged_at, closed_at) FROM stdin;
-123\t4\t42\tAdd feature\tDetails\tmerged\tfeature\tmain\t7\t\\N\t2025-01-01\t2025-01-02\t2025-01-02\t\\N
+COPY public.merge_requests (id, iid, project_id, title, description, state, source_branch, target_branch, source_project_id, target_project_id, author_id, assignee_id, created_at, updated_at, merged_at, closed_at) FROM stdin;
+123\t4\t42\tAdd feature\tDetails\tmerged\tfeature\tmain\t43\t42\t7\t\\N\t2025-01-01\t2025-01-02\t2025-01-02\t\\N
 \\.
+
 """
         compressed = gzip.compress(sql)
         with tarfile.open(target, "w") as tar:
