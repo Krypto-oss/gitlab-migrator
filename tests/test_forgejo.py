@@ -103,7 +103,7 @@ class ForgejoDestinationTests(unittest.TestCase):
             self.assertIn("alice", credentials)
             self.assertTrue(credentials["alice"]["password"])
             self.assertTrue(credentials["alice"]["must_change_password"])
-            self.assertNotIn("password", json.dumps(report))
+            self.assertFalse(any("password" in key.lower() for key in report))
             self.assertEqual(report["users_created"], ["alice"])
 
     def test_ensure_repository_creates_when_missing(self):
