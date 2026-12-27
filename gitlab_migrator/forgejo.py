@@ -63,6 +63,51 @@ class ForgejoClient:
     def _quote(value: str) -> str:
         return urllib.parse.quote(value, safe="")
 
+    def get_user(self, username: str):
+        try:
+            return self.request(f"/users/{self._quote(username)}")
+        except ForgejoAPIError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    def ensure_user(self, username: str, email: str, full_name: str,
+                    password: str) -> tuple[dict, bool]:
+        """Create a regular Forgejo user, requiring a password change at first login."""
+        existing = self.get_user(username)
+        if existing is not None:
+            return existing, False
+        created = self.request("/admin/users", "POST", {
+            "username": username,
+            "email": email,
+            "full_name": full_name or username,
+            "password": password,
+            "must_change_password": True,
+            "send_notify": False,
+        })
+        return created, True
+
+    def ensure_user_repository(
+        self, owner: str, name: str, description: str = "", private: bool = True,
+        default_branch: str | None = None,
+    ) -> tuple[dict, bool]:
+        """Create/reuse a repository owned by a specific Forgejo user via admin API."""
+        existing = self.get_repository(owner, name)
+        if existing is not None:
+            return existing, False
+        body = {
+            "name": name,
+            "description": description or "",
+            "private": bool(private),
+            "auto_init": False,
+        }
+        if default_branch:
+            body["default_branch"] = default_branch
+        created = self.request(
+            f"/admin/users/{self._quote(owner)}/repos", "POST", body
+        )
+        return created, True
+
     def get_repository(self, owner: str, name: str):
         try:
             return self.request(f"/repos/{self._quote(owner)}/{self._quote(name)}")
@@ -199,12 +244,12 @@ def migrate_repositories(
     bare_root: str | Path,
     client: ForgejoClient,
     progress=None,
+    user_mapping: list[dict] | None = None,
 ) -> dict:
     """Create/reuse Forgejo orgs and repos, then push reconstructed branches/tags.
 
     Group projects are placed in an organization named after their top-level
-    GitLab group. Nested group path segments are flattened into the repo slug.
-    User-owned projects are placed under the authenticated Forgejo user.
+    GitLab group. User-owned projects are placed under the mapped Forgejo user.
     """
     version, current_user = client.check()
     if not isinstance(current_user, dict) or not current_user.get("login"):
@@ -213,6 +258,11 @@ def migrate_repositories(
     namespaces = {int(item["id"]): item for item in mapping.get("namespaces", [])
                   if item.get("id") is not None}
     root_for: dict[int, int] = {}
+    mapped_users = {
+        int(item["gitlab_user_id"]): str(item.get("forgejo_username") or item.get("suggested_forgejo_username") or "")
+        for item in (user_mapping or [])
+        if item.get("gitlab_user_id") is not None
+    }
 
     def root_namespace(namespace_id: int) -> int:
         if namespace_id in root_for:
@@ -282,13 +332,28 @@ def migrate_repositories(
                 repo_parts = nested + [str(project.get("path") or project.get("id"))]
                 owner, repo_name, is_org = org, _forgejo_slug("-".join(repo_parts)), True
             else:
-                owner = login
+                owner_id = int(namespace.get("owner_id") or project.get("creator_id") or 0)
+                owner = mapped_users.get(owner_id, "")
+                if not owner:
+                    skipped_repos.append({
+                        "project_id": project.get("id"),
+                        "reason": f"no Forgejo user mapping for GitLab user {owner_id}",
+                    })
+                    continue
                 full_ns = str(project.get("namespace_path") or "")
                 repo_parts = [part for part in full_ns.split("/") if part]
                 repo_parts = repo_parts[1:] + [str(project.get("path") or project.get("id"))]
                 repo_name, is_org = _forgejo_slug("-".join(repo_parts)), False
         else:
-            owner, repo_name, is_org = login, _forgejo_slug(str(project.get("path") or project.get("id"))), False
+            owner_id = int(project.get("creator_id") or 0)
+            owner = mapped_users.get(owner_id, "")
+            if not owner:
+                skipped_repos.append({
+                    "project_id": project.get("id"),
+                    "reason": f"no Forgejo user mapping for GitLab user {owner_id}",
+                })
+                continue
+            repo_name, is_org = _forgejo_slug(str(project.get("path") or project.get("id"))), False
 
         destination_key = f"{owner.lower()}/{repo_name.lower()}"
         if destination_key in seen_destinations:
@@ -301,10 +366,16 @@ def migrate_repositories(
 
         visibility = str(project.get("visibility_level") or "0")
         private = visibility != "20"
-        repo_data, was_created = client.ensure_repository(
-            owner, repo_name, str(project.get("description") or ""), private,
-            project.get("default_branch"), organization=is_org,
-        )
+        if is_org:
+            repo_data, was_created = client.ensure_repository(
+                owner, repo_name, str(project.get("description") or ""), private,
+                project.get("default_branch"), organization=True,
+            )
+        else:
+            repo_data, was_created = client.ensure_user_repository(
+                owner, repo_name, str(project.get("description") or ""), private,
+                project.get("default_branch"),
+            )
         full_name = str(repo_data.get("full_name") or f"{owner}/{repo_name}")
         if was_created:
             created_repos.append(full_name)
