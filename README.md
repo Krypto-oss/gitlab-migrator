@@ -45,7 +45,7 @@ export FORGEJO_TOKEN='your-token'
 gitlab-migrator --config migrator.toml run /path/to/gitlab-backup.tar --output ./migration-work --apply
 ```
 
-Never put a token in the config file or commit it. Use a token with the required organization/repository, contents, LFS, and pull-request permissions. The token must have administrator access for user provisioning and admin-owned user repository creation, plus the required organization/repository, contents, LFS, and pull-request permissions. If Anubis blocks the public domain, set `FORGEJO_URL` to the direct local Forgejo URL (for example `http://127.0.0.1:3000`) only when the migrator runs on the Forgejo host. If it runs elsewhere, use a private network URL or SSH tunnel instead.
+Never put a token in the config file or commit it. Use an administrator token with write access to admin, repository, organization, and issue/pull-request operations, and unrestricted access to all repositories (not a public-only or repository-restricted token). Forgejo 15 has scoped tokens; a token that can only read admin endpoints will not be able to create users. The app uses the configured direct Forgejo origin for Git and LFS pushes, even if the API returns a public clone URL. If Anubis blocks the public domain, set `FORGEJO_URL` to the direct local Forgejo URL (for example `http://127.0.0.1:3000`) only when the migrator runs on the Forgejo host. If it runs elsewhere, use a private network URL or SSH tunnel instead.
 
 ## Implemented stages
 
