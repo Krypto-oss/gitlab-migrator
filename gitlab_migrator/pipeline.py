@@ -196,6 +196,9 @@ def run_pipeline(
             progress=lambda stage, message: emit(stage, message),
             required_user_ids=_required_user_ids(mapping_report),
         )
+        (root / "user-mapping.json").write_text(
+            json.dumps(user_mapping, indent=2) + "\\n", encoding="utf-8"
+        )
         result["destination_writes_performed"] = bool(result["stages"]["users"]["users_created"])
 
         emit("destination", "Creating/reusing Forgejo organizations and user-owned project repositories")
