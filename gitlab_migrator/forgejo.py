@@ -257,7 +257,7 @@ def provision_users(
 
     def persist_credentials():
         temp = credentials_file.with_suffix(credentials_file.suffix + ".tmp")
-        temp.write_text(json.dumps(credentials, indent=2) + "\\n", encoding="utf-8")
+        temp.write_text(json.dumps(credentials, indent=2) + "\n", encoding="utf-8")
         try:
             temp.chmod(stat.S_IRUSR | stat.S_IWUSR)
         except OSError:
