@@ -136,7 +136,7 @@ def _hashed_path(identifier: int, suffix: str = ".git") -> str:
 
 def _snippet_path(identifier: int) -> str:
     digest = hashlib.sha256(str(identifier).encode("ascii")).hexdigest()
-    return f"@snippets/{digest}"
+    return f"@snippets/{digest[:2]}/{digest[2:4]}/{digest}.git"
 
 def _nested_namespace_path(namespace_id: int, namespaces: dict[int, dict[str, Any]]) -> str:
     parts: list[str] = []
