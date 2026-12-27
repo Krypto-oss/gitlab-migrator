@@ -25,9 +25,11 @@ class ExtendedMigrationTests(unittest.TestCase):
     def test_merge_request_import_reuses_existing_pull_request(self):
         client = Mock()
         client._quote = lambda value: value
-        client.request.side_effect = [
-            [{"number": 14, "body": "Imported from GitLab merge request !3 (ID 55)."}],
-        ]
+        def request(*args):
+            if args[0].endswith("?state=all&limit=50&page=1"):
+                return [{"number": 14, "body": "Imported from GitLab merge request !3 (ID 55)."}]
+            return None
+        client.request.side_effect = request
         mapping = {"merge_requests": [{
             "id": 55, "iid": 3, "project_id": 7, "title": "Fix bug",
             "description": "Details", "state": "merged", "source_branch": "fix",
