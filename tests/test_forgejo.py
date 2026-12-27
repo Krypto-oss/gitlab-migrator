@@ -17,6 +17,38 @@ class ForgejoDestinationTests(unittest.TestCase):
         self.assertEqual(result["username"], "acme")
         client.request.assert_called_once_with("/orgs/acme")
 
+    def test_user_owned_project_uses_mapped_forgejo_owner(self):
+        import tempfile
+        from pathlib import Path
+        from gitlab_migrator.forgejo import migrate_repositories
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bare = Path(tmp) / "bare"
+            repo_path = "@hashed/aa/bb/" + "a" * 64 + ".git"
+            (bare / "default" / repo_path).mkdir(parents=True)
+            client = ForgejoClient.__new__(ForgejoClient)
+            client.check = Mock(return_value=("15.0.15", {"login": "admin"}))
+            client.ensure_user_repository = Mock(return_value=(
+                {"full_name": "alice/demo", "clone_url": "http://localhost/alice/demo.git"}, True
+            ))
+            client.push_repository = Mock()
+            mapping = {
+                "namespaces": [{"id": 17, "type": "User", "owner_id": 7, "path": "alice"}],
+                "projects": [{
+                    "id": 42, "namespace_id": 17, "creator_id": 7,
+                    "repository_storage": "default", "repository_path": repo_path,
+                    "path": "demo", "namespace_path": "alice", "visibility_level": "0",
+                }],
+            }
+            report = migrate_repositories(
+                mapping, bare, client,
+                user_mapping=[{"gitlab_user_id": 7, "forgejo_username": "alice"}],
+            )
+            client.ensure_user_repository.assert_called_once()
+            self.assertEqual(client.ensure_user_repository.call_args.args[0], "alice")
+            client.push_repository.assert_called_once()
+            self.assertEqual(report["repositories_pushed"], ["alice/demo"])
+
     def test_admin_user_and_user_repository_endpoints(self):
         client = ForgejoClient.__new__(ForgejoClient)
         client.get_user = Mock(return_value=None)
