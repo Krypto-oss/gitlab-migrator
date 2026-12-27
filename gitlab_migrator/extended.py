@@ -243,16 +243,25 @@ def migrate_merge_requests(mapping: dict, project_destinations: dict, client, pr
     """Convert GitLab merge requests to Forgejo pull requests without auto-merging."""
     created, skipped, closed = [], [], []
     for index, mr in enumerate(mapping.get("merge_requests", []), 1):
-        project_id = str(mr.get("project_id"))
-        destination = project_destinations.get(project_id) or project_destinations.get(mr.get("project_id"))
+        target_project_id = mr.get("target_project_id") or mr.get("project_id")
+        source_project_id = mr.get("source_project_id") or target_project_id
+        destination = project_destinations.get(str(target_project_id))
+        source_destination = project_destinations.get(str(source_project_id))
         if not destination:
-            skipped.append({"merge_request_id": mr.get("id"), "reason": "project repository was not imported"})
+            skipped.append({"merge_request_id": mr.get("id"), "reason": "target project repository was not imported"})
             continue
         owner, repo = destination["owner"], destination["repo"]
-        head, base = mr.get("source_branch"), mr.get("target_branch")
-        if not head or not base:
+        source_branch, base = mr.get("source_branch"), mr.get("target_branch")
+        if not source_branch or not base:
             skipped.append({"merge_request_id": mr.get("id"), "reason": "source or target branch missing"})
             continue
+        if str(source_project_id) != str(target_project_id):
+            if not source_destination:
+                skipped.append({"merge_request_id": mr.get("id"), "reason": "source fork repository was not imported"})
+                continue
+            head = f"{source_destination['owner']}:{source_branch}"
+        else:
+            head = source_branch
         title = str(mr.get("title") or f"GitLab merge request !{mr.get('iid')}")
         original_state = str(mr.get("state") or "unknown").lower()
         body = (
