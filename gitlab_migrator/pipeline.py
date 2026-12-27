@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from .archive import extract_auxiliary_archives, extract_repository_payloads, inspect_archive
-from .forgejo import ForgejoClient
+from .forgejo import ForgejoClient, migrate_repositories
 from .db_mapping import map_database_to_manifests, write_database_mapping
 from .gitaly import reconstruct
 from .manifests import inspect_manifests, write_manifest_report
@@ -42,7 +42,7 @@ def run_pipeline(
         "destination_writes_performed": False,
         "migration_complete": False,
         "limitations": [
-            "Forgejo organizations, users, repositories, LFS objects, snippets, and pull requests are not created or pushed.",
+            "Forgejo user accounts, snippets, LFS objects, wikis, and merge requests are not yet migrated.",
             "Only full 001.bundle snapshots are reconstructed; incremental bundle chains are not yet applied.",
             "The supplied archive listing showed wiki refs but no wiki bundle payloads; actual wiki recovery depends on archive contents.",
         ],
@@ -97,16 +97,25 @@ def run_pipeline(
     if forgejo is not None:
         emit("forgejo", "Checking Forgejo version and authentication")
         version, user = forgejo.check()
-        result["stages"]["forgejo"] = {
+        result["stages"]["forgejo_check"] = {
             "version": version,
             "authenticated_user": user.get("login") if isinstance(user, dict) else None,
             "reachable": True,
         }
+        emit("destination", "Creating/reusing Forgejo organizations and repositories, then pushing Git refs")
+        destination = migrate_repositories(
+            mapping_report, root / "bare", forgejo,
+            progress=lambda stage, message: emit(stage, message),
+        )
+        result["stages"]["destination"] = destination
+        result["destination_writes_performed"] = bool(
+            destination["organizations_created"] or destination["repositories_created"] or destination["repositories_pushed"]
+        )
     else:
         result["stages"]["forgejo"] = {"checked": False}
 
     report_path = root / "migration-report.json"
     report_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     result["report_path"] = str(report_path)
-    emit("complete", "Supported extraction and readiness stages completed")
+    result["migration_complete"] = False\n    result["limitations"] = [\n        "Forgejo user accounts, snippets, LFS objects, wikis, and merge requests are not yet migrated.",\n        "Only full 001.bundle snapshots are reconstructed; incremental bundle chains are not yet applied.",\n        "The supplied archive listing showed wiki refs but no wiki bundle payloads; actual wiki recovery depends on archive contents.",\n    ]\n    emit("complete", "Repository import stages completed; remaining migration categories are listed in the report")
     return result
