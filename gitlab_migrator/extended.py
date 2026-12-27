@@ -42,6 +42,69 @@ def _ensure_api_file(client, owner: str, repo: str, path: str, content: str, mes
     return "created"
 
 
+def validate_destination_names(mapping: dict) -> dict:
+    """Detect deterministic namespace/repository collisions before any remote writes."""
+    namespaces = {int(item["id"]): item for item in mapping.get("namespaces", [])
+                  if item.get("id") is not None}
+    root_cache = {}
+
+    def root_id_for(ident):
+        current, seen = int(ident), set()
+        while current in namespaces and current not in seen:
+            seen.add(current)
+            parent = namespaces[current].get("parent_id")
+            if parent in (None, ""):
+                break
+            try:
+                current = int(parent)
+            except (TypeError, ValueError):
+                break
+        root_cache[int(ident)] = current
+        return current
+
+    names, org_sources, planned = {}, {}, []
+    for project in mapping.get("projects", []):
+        namespace_id = project.get("namespace_id")
+        namespace = namespaces.get(int(namespace_id)) if namespace_id is not None else None
+        if namespace is not None:
+            root_id = root_id_for(namespace_id)
+            root_ns = namespaces.get(root_id, namespace)
+            if str(root_ns.get("type") or "").lower() == "group":
+                owner = _forgejo_slug(str(root_ns.get("path") or root_ns.get("name") or "gitlab"))
+                prior = org_sources.get(owner)
+                if prior is not None and prior != root_id:
+                    raise ValueError(f"GitLab groups {prior} and {root_id} collide on Forgejo organization '{owner}'")
+                org_sources[owner] = root_id
+                segments = [part for part in str(project.get("namespace_path") or "").split("/") if part]
+                root_path = str(root_ns.get("path") or root_ns.get("name") or "")
+                try:
+                    nested = segments[segments.index(root_path) + 1:]
+                except ValueError:
+                    nested = segments[1:]
+                repo = _forgejo_slug("-".join(nested + [str(project.get("path") or project.get("id"))]))
+            else:
+                owner = "<forgejo-user>"
+                segments = [part for part in str(project.get("namespace_path") or "").split("/") if part]
+                repo = _forgejo_slug("-".join(segments[1:] + [str(project.get("path") or project.get("id"))]))
+        else:
+            owner = "<forgejo-user>"
+            repo = _forgejo_slug(str(project.get("path") or project.get("id")))
+        key = f"{owner.lower()}/{repo.lower()}"
+        if key in names:
+            raise ValueError(f"Forgejo destination collision: projects {names[key]} and {project.get('id')} both map to {key}")
+        names[key] = project.get("id")
+        planned.append({"kind": "project", "source_id": project.get("id"), "destination": key})
+
+    for snippet in mapping.get("snippets", []):
+        repo = _forgejo_slug(f"gitlab-snippet-{snippet.get('id')}")
+        key = f"<forgejo-user>/{repo}"
+        if key in names:
+            raise ValueError(f"Forgejo destination collision: snippet {snippet.get('id')} conflicts with {names[key]} at {key}")
+        names[key] = f"snippet:{snippet.get('id')}"
+        planned.append({"kind": "snippet", "source_id": snippet.get("id"), "destination": key})
+    return {"validated": True, "destinations": planned, "organization_names": sorted(org_sources)}
+
+
 def build_migration_plan(mapping: dict, bare_root: str | Path, auxiliary_root: str | Path) -> dict:
     """Build a local-only plan. This function makes no Forgejo API calls."""
     root = Path(bare_root).resolve()
