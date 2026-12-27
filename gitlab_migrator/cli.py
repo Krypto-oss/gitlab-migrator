@@ -12,7 +12,7 @@ from .db_mapping import map_database_to_manifests, write_database_mapping
 from .forgejo import ForgejoClient
 from .gitaly import reconstruct
 from .manifests import inspect_manifests, write_manifest_report
-from .pipeline import run_pipeline
+from .pipeline import push_existing_pipeline, run_pipeline
 
 
 def build_parser() -> argparse.ArgumentParser:
