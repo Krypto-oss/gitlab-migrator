@@ -1,8 +1,4 @@
-"""One-shot orchestration for the currently implemented offline stages.
-
-This deliberately stops before destination writes: database-backed identity mapping
-and Forgejo object creation are not implemented yet.
-"""
+"""One-shot orchestration for offline extraction and Forgejo repository import."""
 from __future__ import annotations
 
 import json
