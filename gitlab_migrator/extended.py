@@ -42,6 +42,47 @@ def _ensure_api_file(client, owner: str, repo: str, path: str, content: str, mes
     return "created"
 
 
+def build_migration_plan(mapping: dict, bare_root: str | Path, auxiliary_root: str | Path) -> dict:
+    """Build a local-only plan. This function makes no Forgejo API calls."""
+    root = Path(bare_root).resolve()
+    projects, snippets = [], []
+    for project in mapping.get("projects", []):
+        local = _safe_repo_path(root, str(project.get("repository_storage") or "default"),
+                                str(project.get("repository_path") or ""))
+        projects.append({
+            "gitlab_project_id": project.get("id"),
+            "source_path": project.get("full_path"),
+            "repository_available": local is not None,
+            "destination_name_proposal": _forgejo_slug(str(project.get("full_path") or project.get("path") or project.get("id")).replace("/", "-")),
+        })
+    for snippet in mapping.get("snippets", []):
+        matches = snippet.get("manifest_matches") or []
+        storage = str(matches[0].get("storage") or "default") if matches else "default"
+        local = _safe_repo_path(root, storage, str(snippet.get("repository_path") or ""))
+        snippets.append({
+            "gitlab_snippet_id": snippet.get("id"),
+            "title": snippet.get("title"),
+            "repository_available": local is not None,
+        })
+    auxiliary = Path(auxiliary_root)
+    lfs_files = sum(1 for p in (auxiliary / "lfs").rglob("*") if p.is_file()) if (auxiliary / "lfs").exists() else 0
+    return {
+        "mode": "dry-run",
+        "forgejo_api_called": False,
+        "destination_writes_performed": False,
+        "projects": projects,
+        "snippets": snippets,
+        "merge_requests_to_convert": len(mapping.get("merge_requests", [])),
+        "lfs_archive_files_available": lfs_files,
+        "warnings": [
+            "This plan does not validate Forgejo permissions or destination collisions.",
+            "User accounts and group membership are not provisioned; user identity mapping requires administrator review.",
+            "GitLab wiki bundle availability must be checked per project.",
+            "GitLab merged merge requests are represented as closed Forgejo pull requests with source state preserved, not auto-merged.",
+        ],
+    }
+
+
 def migrate_snippets(mapping: dict, bare_root: str | Path, client, progress=None) -> dict:
     """Publish each recoverable GitLab snippet as its own Forgejo repository."""
     root = Path(bare_root).resolve()
