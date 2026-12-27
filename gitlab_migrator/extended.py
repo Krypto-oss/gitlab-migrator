@@ -214,10 +214,7 @@ def migrate_snippets(mapping: dict, bare_root: str | Path, client, progress=None
         )
         full_name = str(data.get("full_name") or f"{owner}/{name}")
         (created if was_created else reused).append(full_name)
-        clone_url = data.get("clone_url") or (
-            client.config.url.rstrip("/") + "/" + urllib.parse.quote(owner, safe="") +
-            "/" + urllib.parse.quote(name, safe="")
-        )
+        clone_url = client.local_clone_url(data.get("clone_url"), owner, name)
         client.push_repository(local, str(clone_url), admin_login)
         pushed.append(full_name)
         metadata = (
