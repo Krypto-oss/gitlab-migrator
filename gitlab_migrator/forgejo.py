@@ -201,6 +201,7 @@ def migrate_repositories(
     reused_repos: list[str] = []
     pushed_repos: list[str] = []
     skipped_repos: list[dict] = []
+    seen_destinations: set[str] = set()
     bare = Path(bare_root).resolve()
 
     for index, project in enumerate(mapping.get("projects", []), start=1):
@@ -251,6 +252,15 @@ def migrate_repositories(
                 repo_name, is_org = _forgejo_slug("-".join(repo_parts)), False
         else:
             owner, repo_name, is_org = login, _forgejo_slug(str(project.get("path") or project.get("id"))), False
+
+        destination_key = f"{owner.lower()}/{repo_name.lower()}"
+        if destination_key in seen_destinations:
+            skipped_repos.append({
+                "project_id": project.get("id"),
+                "reason": f"destination name collision: {destination_key}",
+            })
+            continue
+        seen_destinations.add(destination_key)
 
         visibility = str(project.get("visibility_level") or "0")
         private = visibility != "20"
