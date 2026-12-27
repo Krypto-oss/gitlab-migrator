@@ -146,6 +146,64 @@ def _lfs_oid_files(root: Path) -> dict[str, Path]:
     return found
 
 
+def validate_lfs_preflight(mapping: dict, bare_root: str | Path, lfs_root: str | Path) -> dict:
+    """Validate Git LFS availability and every referenced source object before writes."""
+    version = subprocess.run(["git", "lfs", "version"], capture_output=True, text=True, check=False)
+    if version.returncode:
+        raise RuntimeError("Git LFS is required for apply mode; install Git LFS and rerun the dry-run.")
+    root = Path(bare_root).resolve()
+    index = _lfs_oid_files(Path(lfs_root).resolve())
+    referenced: dict[int, set[str]] = {}
+    for project in mapping.get("projects", []):
+        project_id = int(project.get("id"))
+        local = _safe_repo_path(root, str(project.get("repository_storage") or "default"),
+                                str(project.get("repository_path") or ""))
+        if local is None:
+            continue
+        result = subprocess.run(["git", "lfs", "ls-files", "--all", "--long"],
+                                cwd=local, capture_output=True, text=True, check=False)
+        if result.returncode:
+            raise RuntimeError(
+                f"Cannot inspect Git LFS references for GitLab project {project_id}: {result.stderr.strip()}"
+            )
+        oids = set()
+        for line in result.stdout.splitlines():
+            fields = line.split()
+            if fields and len(fields[0]) == 64 and all(ch in "0123456789abcdefABCDEF" for ch in fields[0]):
+                oids.add(fields[0].lower())
+        referenced[project_id] = oids
+    missing = []
+    checked = 0
+    for project_id, oids in referenced.items():
+        for oid in sorted(oids):
+            source = index.get(oid)
+            if source is None:
+                missing.append({"project_id": project_id, "oid": oid, "reason": "object absent from backup LFS archive"})
+                continue
+            digest = hashlib.sha256()
+            with source.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            checked += 1
+            if digest.hexdigest() != oid:
+                missing.append({"project_id": project_id, "oid": oid, "reason": "SHA-256 mismatch"})
+    if missing:
+        preview = "; ".join(
+            f"project {item['project_id']} {item['oid']}: {item['reason']}"
+            for item in missing[:8]
+        )
+        raise RuntimeError(
+            f"LFS preflight found {len(missing)} missing or invalid object(s); no Forgejo writes were made. {preview}"
+        )
+    return {
+        "git_lfs_version": version.stdout.strip(),
+        "projects_with_lfs_references": sum(bool(oids) for oids in referenced.values()),
+        "lfs_objects_referenced": sum(len(oids) for oids in referenced.values()),
+        "lfs_objects_verified": checked,
+        "lfs_objects_available_in_archive": len(index),
+    }
+
+
 def migrate_lfs(project_destinations: dict, mapping: dict, bare_root: str | Path,
                 lfs_root: str | Path, client, progress=None) -> dict:
     """Stage LFS objects in each local bare repo and upload via Git LFS.
