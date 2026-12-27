@@ -52,6 +52,8 @@ COPY public.merge_requests (id, iid, project_id, title, description, state, sour
             self.assertEqual(project["creator"]["username"], "alice")
             self.assertEqual(report["snippets"][0]["author"]["username"], "alice")
             self.assertEqual(report["merge_requests"][0]["iid"], 4)
+            self.assertEqual(report["merge_requests"][0]["source_project_id"], 43)
+            self.assertEqual(report["merge_requests"][0]["target_project_id"], 42)
 
     def test_matches_repository_manifest_path(self):
         with tempfile.TemporaryDirectory() as tmp:
