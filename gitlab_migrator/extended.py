@@ -129,8 +129,13 @@ def build_migration_plan(mapping: dict, bare_root: str | Path, auxiliary_root: s
         })
     auxiliary = Path(auxiliary_root)
     lfs_files = sum(1 for p in (auxiliary / "lfs").rglob("*") if p.is_file()) if (auxiliary / "lfs").exists() else 0
+    try:
+        names = validate_destination_names(mapping)
+    except ValueError as exc:
+        names = {"validated": False, "error": str(exc)}
     return {
         "mode": "dry-run",
+        "destination_name_preflight": names,
         "forgejo_api_called": False,
         "destination_writes_performed": False,
         "projects": projects,
