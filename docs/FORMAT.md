@@ -19,7 +19,7 @@ The supplied text listing contains:
 
 It also lists `db/database.sql.gz`, `uploads.tar.gz`, and `lfs.tar.gz`.
 
-**Important:** The listing contains wiki repository directories and refs but no wiki bundle files. We must not assume the wiki Git history/content is recoverable from these entries. The database dump and manifest TOML contents have not yet been parsed, so their exact mapping fields remain to be confirmed.
+**Important:** The listing contains wiki repository directories and refs but no wiki bundle files. We must not assume the wiki Git history/content is recoverable from these entries. The manifest TOML files are now parsed locally by `inspect-manifests`. The parser reads `object_format`, `head_reference`, empty/non-existent flags, and ordered `steps`; validates referenced relative paths; and checks whether each bundle/ref member exists in the TAR. The project ID and namespace/name mapping still requires database metadata.
 
 ## Gitaly bundle handling
 
@@ -27,7 +27,7 @@ A repository payload is represented by a path ending in `.git/<backup-id>/001.bu
 
 A full bundle can be checked with `git bundle verify` and cloned as a bare repository. Incremental backups use later numbered bundles and exclude prior ref tips; they must be applied in order. The current reconstruction code intentionally skips numbered increments other than `001` rather than silently producing incomplete repositories.
 
-The hashed path alone does not identify the GitLab project namespace/name. The database dump is required to map hashed repository paths to projects, groups, users, snippets, and merge requests. Repository manifest TOML files may provide additional mapping or storage metadata and need to be parsed before the migration planner is finalized.
+The hashed path alone does not identify the GitLab project namespace/name. The new manifest inspection command inventories storage-relative repository paths and each manifest step, but does not infer project IDs. Database metadata is still required to map hashed repository paths to projects, groups, users, snippets, and merge requests.
 
 ## LFS and uploads
 
