@@ -71,6 +71,13 @@ class MigratorApp(ctk.CTk):
             values=["Full pipeline", "Push existing artifacts only"],
         )
         self.mode_menu.grid(row=5, column=1, padx=8, pady=9, sticky="w")
+        ctk.CTkLabel(form, text="Operation").grid(row=5, column=0, padx=12, pady=9, sticky="w")
+        self.mode_var = tk.StringVar(value="Full pipeline")
+        self.mode_menu = ctk.CTkOptionMenu(
+            form, variable=self.mode_var,
+            values=["Full pipeline", "Push existing artifacts only"],
+        )
+        self.mode_menu.grid(row=5, column=1, padx=8, pady=9, sticky="w")
 
         self.disclaimer = ctk.CTkTextbox(self, height=105, wrap="word")
         self.disclaimer.grid(row=3, column=0, padx=22, pady=(12, 6), sticky="ew")
@@ -147,13 +154,23 @@ class MigratorApp(ctk.CTk):
         workdir = self.workdir.get().strip()
         url = self.url.get().strip()
         token = self.token.get()
-        if not archive or not Path(archive).is_file():
-            messagebox.showerror("Backup required", "Choose a readable GitLab backup TAR first.")
-            return
+        push_only = self.mode_var.get() == "Push existing artifacts only"
+        dry_run = self.dry_run_var.get() and not push_only
         if not workdir:
             messagebox.showerror("Working directory required", "Choose a working directory.")
             return
-        dry_run = self.dry_run_var.get()
+        if not push_only and (not archive or not Path(archive).is_file()):
+            messagebox.showerror("Backup required", "Choose a readable GitLab backup TAR first.")
+            return
+        if push_only:
+            missing = [name for name in ("database-mapping.json", "user-mapping.json", "bare", "auxiliary")
+                       if not (Path(workdir) / name).exists()]
+            if missing:
+                messagebox.showerror(
+                    "Existing migration data required",
+                    "Push-only mode needs these items in the selected working directory: " + ", ".join(missing),
+                )
+                return
         if not dry_run and not url.startswith(("http://", "https://")):
             messagebox.showerror("Invalid Forgejo URL", "Enter an absolute http(s) Forgejo URL.")
             return
@@ -162,28 +179,35 @@ class MigratorApp(ctk.CTk):
             return
         if not dry_run and not messagebox.askyesno(
             "Confirm production Forgejo changes",
-            "This will create/reuse user accounts, organizations and repositories, push Git/LFS data, and create pull requests. "
-            "New users get random temporary passwords in a local protected credentials file. There is no automatic rollback. Confirm that the dry-run report has been reviewed and that "
-            "you have a verified backup of Forgejo before continuing.",
+            ("PUSH-ONLY: skips backup inspection, extraction and bundle reconstruction. It uses the existing "
+             "database mapping, user mapping, bare repositories and auxiliary files. It can create/reuse "
+             "accounts, organizations and repositories, push Git/LFS data and create pull requests. "
+             if push_only else
+             "This will create/reuse user accounts, organizations and repositories, push Git/LFS data, and create pull requests. ")
+            + "There is no automatic rollback. Confirm that you reviewed the migration plan and have a verified Forgejo backup.",
         ):
             return
 
         client = ForgejoClient(ForgejoConfig(url=url.rstrip("/"), token_value=token)) if not dry_run else None
         self.run_button.configure(state="disabled")
         self.progress.start()
-        self._log("Starting. Original backup remains untouched.")
+        self._log("Starting push-only run; source TAR extraction and reconstruction will be skipped."
+                  if push_only else "Starting. Original backup remains untouched.")
         self.worker = threading.Thread(
-            target=self._work, args=(archive, workdir, client, dry_run), daemon=True
+            target=self._work, args=(archive, workdir, client, dry_run, push_only), daemon=True
         )
         self.worker.start()
 
-    def _work(self, archive: str, workdir: str, client: ForgejoClient | None, dry_run: bool):
+    def _work(self, archive: str, workdir: str, client: ForgejoClient | None,
+              dry_run: bool, push_only: bool):
         try:
-            report = run_pipeline(
-                archive, workdir, client,
-                progress=lambda stage, message: self.events.put(("log", f"[{stage}] {message}")),
-                dry_run=dry_run,
-            )
+            progress = lambda stage, message: self.events.put(("log", f"[{stage}] {message}"))
+            if push_only:
+                report = push_existing_pipeline(workdir, client, progress=progress)
+            else:
+                report = run_pipeline(
+                    archive, workdir, client, progress=progress, dry_run=dry_run,
+                )
             self.events.put(("done", report))
         except Exception as exc:
             self.events.put(("error", str(exc)))
@@ -196,13 +220,23 @@ class MigratorApp(ctk.CTk):
                     self._log(payload)
                 elif kind == "done":
                     self._log(f"Pipeline finished. Report: {payload['report_path']}")
-                    if payload.get("mode") == "dry-run":
+                    if payload.get("mode") == "push-only":
+                        self._log("Push-only mode: skipped source TAR inspection, extraction and bundle reconstruction.")
+                    elif payload.get("mode") == "dry-run":
                         self._log("Local-only dry run completed. No Forgejo API calls or destination writes were performed.")
                     else:
                         self._log("Apply stages finished. Review every skipped item and remaining limitation before cutover.")
                     self.progress.stop()
                     self.run_button.configure(state="normal")
-                    if payload.get("mode") == "dry-run":
+                    if payload.get("mode") == "push-only":
+                        destination = payload.get("stages", {}).get("destination", {})
+                        pushed = len(destination.get("repositories_pushed", []))
+                        messagebox.showinfo(
+                            "Push-only run finished",
+                            f"Push-only run finished. Pushed {pushed} project repositories. Review push-only-report.json and skipped items.\\n\\n"
+                            f"Report: {payload['report_path']}",
+                        )
+                    elif payload.get("mode") == "dry-run":
                         messagebox.showinfo(
                             "Dry run complete",
                             "No Forgejo API calls or destination writes were performed. Review the plan and reports before an apply run.\n\n"
