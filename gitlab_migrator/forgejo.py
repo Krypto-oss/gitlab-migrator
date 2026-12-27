@@ -231,6 +231,100 @@ class ForgejoClient:
                 )
 
 
+
+def provision_users(
+    user_mapping: list[dict],
+    client: ForgejoClient,
+    credentials_path: str | Path,
+    progress=None,
+) -> dict:
+    """Create opted-in users and keep generated first-login passwords in a private local file."""
+    import secrets
+    import stat
+
+    credentials_file = Path(credentials_path).expanduser().resolve()
+    credentials_file.parent.mkdir(parents=True, exist_ok=True)
+    credentials = {}
+    if credentials_file.exists():
+        try:
+            credentials = json.loads(credentials_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"Cannot safely read existing credentials file {credentials_file}: {exc}") from exc
+        if not isinstance(credentials, dict):
+            raise RuntimeError("Existing user-credentials.json must contain a JSON object")
+
+    created, reused, skipped = [], [], []
+
+    def persist_credentials():
+        temp = credentials_file.with_suffix(credentials_file.suffix + ".tmp")
+        temp.write_text(json.dumps(credentials, indent=2) + "\\n", encoding="utf-8")
+        try:
+            temp.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        except OSError:
+            pass
+        temp.replace(credentials_file)
+        try:
+            credentials_file.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        except OSError:
+            pass
+
+    for item in user_mapping:
+        username = str(item.get("forgejo_username") or "").strip()
+        gitlab_id = item.get("gitlab_user_id")
+        if not username:
+            skipped.append({"gitlab_user_id": gitlab_id, "reason": "Forgejo username mapping is blank"})
+            continue
+        existing = client.get_user(username)
+        if existing is not None:
+            reused.append(username)
+            item["provisioning_status"] = "existing"
+            continue
+        if not item.get("create_user", False):
+            skipped.append({"gitlab_user_id": gitlab_id, "forgejo_username": username,
+                            "reason": "account does not exist and create_user is disabled"})
+            continue
+        email = str(item.get("email") or "").strip()
+        if not email:
+            skipped.append({"gitlab_user_id": gitlab_id, "forgejo_username": username,
+                            "reason": "GitLab user has no email address"})
+            continue
+        entry = credentials.get(username)
+        if not isinstance(entry, dict) or not entry.get("password"):
+            entry = {
+                "gitlab_user_id": gitlab_id,
+                "forgejo_username": username,
+                "email": email,
+                "password": secrets.token_urlsafe(32),
+                "status": "pending",
+                "must_change_password": True,
+            }
+            credentials[username] = entry
+            persist_credentials()
+        try:
+            client.ensure_user(
+                username, email, str(item.get("full_name") or username),
+                str(entry["password"]),
+            )
+        except Exception:
+            entry["status"] = "pending_after_error"
+            persist_credentials()
+            raise
+        entry["status"] = "created"
+        persist_credentials()
+        item["provisioning_status"] = "created"
+        created.append(username)
+        if progress:
+            progress("users", f"Created Forgejo user {username}")
+    return {
+        "users_created": created,
+        "users_reused": reused,
+        "users_skipped": skipped,
+        "credentials_file": str(credentials_file) if credentials else None,
+        "credentials_file_permissions": "owner-read/write (0600 where supported)" if credentials else None,
+        "note": "Generated passwords are stored only in the local protected credentials file; users must change them at first login.",
+    }
+
+
 def _forgejo_slug(value: str) -> str:
     import re
     slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", value.strip()).strip(".-").lower()
