@@ -91,6 +91,8 @@ def extract_auxiliary_archives(archive: str | Path, output: str | Path) -> dict[
                 for item in nested:
                     if not _safe_member_name(item.name):
                         raise ValueError(f"Unsafe path in nested archive: {item.name!r}")
+                    if item.isdir():
+                        continue
                     if not item.isfile():
                         raise ValueError(f"Refusing non-regular nested archive member: {item.name!r}")
                     target = (root / Path(*PurePosixPath(item.name).parts)).resolve()
