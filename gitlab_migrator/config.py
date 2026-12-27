@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -14,10 +14,11 @@ class ForgejoConfig:
     api_base: str = "/api/v1"
     token_env: str = "FORGEJO_TOKEN"
     verify_tls: bool = True
+    token_value: str | None = field(default=None, repr=False, compare=False)
 
     @property
     def token(self) -> str | None:
-        return os.environ.get(self.token_env)
+        return self.token_value or os.environ.get(self.token_env)
 
 
 @dataclass(frozen=True)
