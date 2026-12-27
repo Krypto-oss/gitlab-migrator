@@ -118,6 +118,6 @@ def run_pipeline(
         "Only full 001.bundle snapshots are reconstructed; incremental bundle chains are not yet applied.",
         "The supplied archive listing showed wiki refs but no wiki bundle payloads; actual wiki recovery depends on archive contents.",
     ]
-    report_path.write_text(json.dumps(result, indent=2) + "\\n", encoding="utf-8")
+    report_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     emit("complete", "Repository import stages completed; remaining migration categories are listed in the report")
     return result
