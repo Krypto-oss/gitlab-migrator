@@ -255,6 +255,7 @@ def migrate_repositories(
             else:
                 skipped_repos.append({"project_id": project.get("id"), "reason": "reconstructed repository not found"})
                 continue
+        storage = local_repo.relative_to(bare).parts[0]
 
         if namespace is not None:
             root_id = root_namespace(int(namespace_id))
