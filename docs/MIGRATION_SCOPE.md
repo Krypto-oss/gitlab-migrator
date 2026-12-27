@@ -23,6 +23,14 @@ A snippet is not a first-class Forgejo object. This project will create a standa
 
 Merge request discussions, inline diff notes, approvals, reviewers, milestone/iteration data, and system notes may not have exact Forgejo equivalents. The converter should preserve the original content in a migration record when native API representation is unavailable, rather than silently dropping it.
 
+## Current implementation status
+
+- Numbered Gitaly bundles are applied in order and checked against the latest refs file; missing prerequisites and ambiguous chains fail closed.
+- Apply mode supports project repositories, standalone snippet repositories, available wiki repositories, LFS objects discovered from Git LFS pointers, and merge requests converted to pull requests.
+- Dry-run is the default and does not contact Forgejo. CLI apply requires `--apply`; GUI apply requires unchecking the dry-run control and confirming.
+- User identities are exported to `user-mapping.json`; automatic user provisioning and group/team membership migration remain manual because account creation, credential delivery, and permissions require administrator policy decisions.
+- Merge-request discussions, inline comments, approvals, reviewers, milestones, and iterations are not fully migrated. Merged requests are represented as closed pull requests, not re-merged.
+
 ## Planned execution model
 
 1. Inspect the archive and produce a machine-readable inventory.
@@ -31,8 +39,7 @@ Merge request discussions, inline diff notes, approvals, reviewers, milestone/it
 4. Reconstruct and validate Git repositories and wiki repositories.
 5. Produce a dry-run plan for Forgejo namespace and repository creation.
 6. Create destination objects and push Git history.
-7. Transfer LFS objects and create snippet repositories.
-8. Convert merge requests after repositories and refs exist.
-9. Validate counts, refs, LFS pointers/objects, and issue a migration report.
+7. Review user identity mapping and provision accounts/teams according to administrator policy.
+8. Validate counts, refs, LFS pointers/objects, snippets, wikis, and pull requests against the source archive before production cutover.
 
 Every mutating phase must be resumable and idempotent, with a checkpoint manifest keyed by source project ID and destination owner/repository.
