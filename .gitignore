@@ -17,3 +17,4 @@ migration-report.json
 payload/
 bare/
 auxiliary/
+user-credentials.json
