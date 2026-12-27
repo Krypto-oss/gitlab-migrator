@@ -5,6 +5,7 @@ from gitlab_migrator.forgejo import ForgejoClient, _forgejo_slug
 
 
 class ForgejoDestinationTests(unittest.TestCase):
+    """Exercise API idempotency and repository naming."""
     def test_slug_normalizes_nested_names(self):
         self.assertEqual(_forgejo_slug("Platform / Core Services"), "platform-core-services")
 
