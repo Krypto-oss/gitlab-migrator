@@ -47,7 +47,7 @@ class ExtendedMigrationTests(unittest.TestCase):
         result = migrate_merge_requests(
             {"merge_requests": [{"id": 1, "project_id": 99}]}, {}, Mock()
         )
-        self.assertEqual(result["skipped"][0]["reason"], "project repository was not imported")
+        self.assertEqual(result["skipped"][0]["reason"], "target project repository was not imported")
 
 
 if __name__ == "__main__":
