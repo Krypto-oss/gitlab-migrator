@@ -9,10 +9,14 @@ description = "Offline-first GitLab backup to Forgejo migration tooling"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = []\n\n[project.optional-dependencies]\ngui = ["customtkinter>=5.2.2"]
+dependencies = []
+
+[project.optional-dependencies]
+gui = ["customtkinter>=5.2.2"]
 
 [project.scripts]
-gitlab-migrator = "gitlab_migrator.cli:main"\ngitlab-migrator-gui = "gitlab_migrator.gui:main"
+gitlab-migrator = "gitlab_migrator.cli:main"
+gitlab-migrator-gui = "gitlab_migrator.gui:main"
 
 [tool.setuptools.packages.find]
 include = ["gitlab_migrator*"]
