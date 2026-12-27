@@ -205,7 +205,7 @@ def map_database_to_manifests(archive: str | Path, manifest_report: dict[str, An
             "repository_storage": row.get("repository_storage") or "default",
             "default_branch": row.get("default_branch"), "repository_path": repo_path,
             "wiki_repository_path": repo_path[:-4] + ".wiki.git",
-            "manifest_matches": manifest_by_path.get(repo_path, []),
+            "manifest_matches": matches,
         })
 
     snippets = []
@@ -214,6 +214,16 @@ def map_database_to_manifests(archive: str | Path, manifest_report: dict[str, An
         if ident is None:
             continue
         repo_path = _snippet_path(ident)
+        matches = manifest_by_path.get(repo_path, [])
+        if not matches:
+            digest = hashlib.sha256(str(ident).encode("ascii")).hexdigest()
+            matches = [
+                item for item in manifests
+                if "@snippets/" in str(item.get("repository_path", ""))
+                and str(item.get("repository_path", "")).endswith(digest + ".git")
+            ]
+            if len(matches) == 1:
+                repo_path = str(matches[0]["repository_path"])
         snippets.append({
             "id": ident, "title": row.get("title"), "file_name": row.get("file_name"),
             "description": row.get("description"), "author_id": _as_int(row.get("author_id")),
@@ -270,7 +280,7 @@ def map_database_to_manifests(archive: str | Path, manifest_report: dict[str, An
             "Only selected columns from projects, namespaces, users, snippets, and merge_requests are read.",
             "User email/name and project/snippet descriptions are included in this local report for migration mapping; protect the report as personal data.",
             "Hashed project repository paths use SHA256(project.id), as documented by GitLab.",
-            "Snippet repository paths are derived using the GitLab @snippets hashed-ID convention and must be confirmed against manifest matches.",
+            "Snippet repository paths are derived using the GitLab @snippets hashed-ID convention, with a manifest-path fallback when exactly one matching hash is found.",
             "Only manifests supplied to this function are matched; legacy or custom storage paths may need additional mapping.",
         ],
     }
