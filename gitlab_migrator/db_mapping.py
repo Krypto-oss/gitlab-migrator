@@ -88,7 +88,7 @@ def _decode_copy_field(value: str) -> str | None:
 def _copy_rows(lines: Iterator[str], columns: list[str], wanted: set[str]) -> Iterator[dict[str, str | None]]:
     indices = [(i, name) for i, name in enumerate(columns) if name in wanted]
     for line in lines:
-        if line == r"\\.":
+        if line == r"\.":
             return
         fields = line.split("\t")
         row = {}
@@ -116,7 +116,7 @@ def _iter_dump_tables(stream) -> Iterator[tuple[str, list[str], Iterator[dict[st
             if wanted is None:
                 # Skip an unneeded COPY data block without retaining it.
                 for data_line in stream:
-                    if data_line.rstrip(b"\\r\\n") == b"\\.":
+                    if data_line.rstrip(b"\r\n") == b"\.":
                         break
                 continue
             def data_lines():
