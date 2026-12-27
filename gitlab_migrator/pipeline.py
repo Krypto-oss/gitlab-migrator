@@ -111,7 +111,6 @@ def run_pipeline(
         result["stages"]["forgejo"] = {"checked": False}
 
     report_path = root / "migration-report.json"
-    report_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     result["report_path"] = str(report_path)
     result["migration_complete"] = False
     result["limitations"] = [
@@ -119,5 +118,6 @@ def run_pipeline(
         "Only full 001.bundle snapshots are reconstructed; incremental bundle chains are not yet applied.",
         "The supplied archive listing showed wiki refs but no wiki bundle payloads; actual wiki recovery depends on archive contents.",
     ]
+    report_path.write_text(json.dumps(result, indent=2) + "\\n", encoding="utf-8")
     emit("complete", "Repository import stages completed; remaining migration categories are listed in the report")
     return result
