@@ -18,7 +18,7 @@ except ImportError as exc:  # pragma: no cover - exercised on GUI installation
 
 from .config import ForgejoConfig
 from .forgejo import ForgejoClient
-from .pipeline import run_pipeline
+from .pipeline import push_existing_pipeline, run_pipeline
 
 
 class MigratorApp(ctk.CTk):
@@ -64,6 +64,13 @@ class MigratorApp(ctk.CTk):
             variable=self.dry_run_var,
         )
         self.dry_run_check.grid(row=4, column=1, padx=8, pady=(2, 10), sticky="w")
+        ctk.CTkLabel(form, text="Operation").grid(row=5, column=0, padx=12, pady=9, sticky="w")
+        self.mode_var = tk.StringVar(value="Full pipeline")
+        self.mode_menu = ctk.CTkOptionMenu(
+            form, variable=self.mode_var,
+            values=["Full pipeline", "Push existing artifacts only"],
+        )
+        self.mode_menu.grid(row=5, column=1, padx=8, pady=9, sticky="w")
 
         self.disclaimer = ctk.CTkTextbox(self, height=105, wrap="word")
         self.disclaimer.grid(row=3, column=0, padx=22, pady=(12, 6), sticky="ew")
