@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import ssl
 import subprocess
 import sys
@@ -178,9 +179,16 @@ class ForgejoClient:
                 "print(os.environ['FORGEJO_GIT_USERNAME'] if 'username' in prompt else os.environ['FORGEJO_GIT_TOKEN'])\n",
                 encoding="utf-8",
             )
+            launcher = Path(temp_dir) / "askpass"
+            launcher.write_text(
+                "#!/bin/sh\n"
+                f"exec {shlex.quote(sys.executable)} {shlex.quote(str(helper))} \"$@\"\n",
+                encoding="utf-8",
+            )
+            launcher.chmod(0o700)
             env = os.environ.copy()
             env.update({
-                "GIT_ASKPASS": f'"{sys.executable}" "{helper}"',
+                "GIT_ASKPASS": str(launcher),
                 "GIT_TERMINAL_PROMPT": "0",
                 "FORGEJO_GIT_USERNAME": username,
                 "FORGEJO_GIT_TOKEN": token,
@@ -216,9 +224,16 @@ class ForgejoClient:
                 "print(os.environ['FORGEJO_GIT_USERNAME'] if 'username' in prompt else os.environ['FORGEJO_GIT_TOKEN'])\n",
                 encoding="utf-8",
             )
+            launcher = Path(temp_dir) / "askpass"
+            launcher.write_text(
+                "#!/bin/sh\n"
+                f"exec {shlex.quote(sys.executable)} {shlex.quote(str(helper))} \"$@\"\n",
+                encoding="utf-8",
+            )
+            launcher.chmod(0o700)
             env = os.environ.copy()
             env.update({
-                "GIT_ASKPASS": f'"{sys.executable}" "{helper}"',
+                "GIT_ASKPASS": str(launcher),
                 "GIT_TERMINAL_PROMPT": "0",
                 "FORGEJO_GIT_USERNAME": username,
                 "FORGEJO_GIT_TOKEN": token,
