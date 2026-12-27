@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("forgejo-check", help="Check Forgejo 15.0+ API connectivity and authentication")
 
-    pipeline = sub.add_parser("run", help="Run all currently supported extraction/readiness stages")
+    pipeline = sub.add_parser("run", help="Run offline extraction, database mapping, and Forgejo repository import stages")
     pipeline.add_argument("archive")
     pipeline.add_argument("--output", required=True, help="Working directory")
     return parser
