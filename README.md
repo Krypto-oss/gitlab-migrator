@@ -13,7 +13,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate
 # macOS/Linux:
 source .venv/bin/activate
-pip install -e ".[gui]"
+uv pip install -r requirements.txt
 gitlab-migrator-gui
 ```
 
@@ -29,7 +29,7 @@ gitlab-migrator --config migrator.toml run /path/to/gitlab-backup.tar --output .
 ```
 
 The command runs all currently supported stages in order and writes:
-- `manifest-report.json`
+- `manifest-report.json`\n- `database-mapping.json` (selected GitLab identities and manifest matches)
 - `migration-report.json`
 - extracted repository payloads under `payload/`
 - reconstructed bare repositories under `bare/`
@@ -41,13 +41,13 @@ The global `--config` option goes before the subcommand. Forgejo URL can be set 
 
 1. Inspect the backup TAR and inventory its contents.
 2. Parse Gitaly manifests and validate referenced payload paths.
-3. Extract repository `.bundle` and `.refs` payloads.
-4. Reconstruct full `001.bundle` snapshots as bare Git repositories.
-5. Extract nested `lfs.tar.gz` and `uploads.tar.gz` archives.
-6. Check Forgejo 15.0+ API version and authentication.
+3. Parse selected PostgreSQL COPY sections from `db/database.sql.gz` and map projects, namespaces, users, snippets, and merge requests to hashed repository paths.\n4. Extract repository `.bundle` and `.refs` payloads.
+5. Reconstruct full `001.bundle` snapshots as bare Git repositories.
+6. Extract nested `lfs.tar.gz` and `uploads.tar.gz` archives.
+7. Check Forgejo 15.0+ API version and authentication.
 
 Not yet implemented:
-- Parsing the GitLab database dump and mapping hashed repository paths to project/snippet IDs, users, groups, and namespaces.
+- Forgejo organizations, users, repositories, LFS objects, snippets, and pull requests are not created or pushed.
 - Applying incremental Gitaly bundle chains.
 - Creating Forgejo users, organizations, teams, and repositories, then pushing Git refs.
 - Transferring LFS objects and mapping uploads.
