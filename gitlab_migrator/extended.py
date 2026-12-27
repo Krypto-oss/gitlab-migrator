@@ -96,6 +96,8 @@ def validate_destination_names(mapping: dict, user_mapping: list[dict] | None = 
             owner_id = int(project.get("creator_id") or 0)
             owner = mapped_users.get(owner_id) or f"<unmapped-user-{owner_id}>"
             repo = _forgejo_slug(str(project.get("path") or project.get("id")))
+        if owner.startswith("<unmapped-user-"):
+            raise ValueError(f"No Forgejo username mapping exists for source owner of project/snippet {project.get('id') if 'project' in locals() else snippet.get('id')}")
         key = f"{owner.lower()}/{repo.lower()}"
         if key in names:
             raise ValueError(f"Forgejo destination collision: projects {names[key]} and {project.get('id')} both map to {key}")
