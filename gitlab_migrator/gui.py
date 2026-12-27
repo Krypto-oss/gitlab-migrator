@@ -56,7 +56,7 @@ class MigratorApp(ctk.CTk):
         ctk.CTkButton(form, text="Browse…", width=100,
                       command=self._browse_workdir).grid(row=1, column=2, padx=12, pady=9)
 
-        self.url = self._field(form, 2, "Forgejo URL", os.environ.get("FORGEJO_URL", "https://forgejo.example.com"))
+        self.url = self._field(form, 2, "Forgejo URL (localhost bypasses reverse-proxy challenges)", os.environ.get("FORGEJO_URL", "http://127.0.0.1:3000"))
         self.token = self._field(form, 3, "Forgejo API token", "", show="•")
         self.dry_run_var = tk.BooleanVar(value=True)
         self.dry_run_check = ctk.CTkCheckBox(
@@ -69,13 +69,16 @@ class MigratorApp(ctk.CTk):
         self.disclaimer.grid(row=3, column=0, padx=22, pady=(12, 6), sticky="ew")
         self.disclaimer.insert(
             "1.0",
-            "CURRENT PIPELINE SCOPE\n"
-            "This app reads the local GitLab backup and database dump, validates manifests, "
-            "reconstructs supported full Git bundle snapshots, extracts LFS/uploads archives, "
-            "creates or reuses Forgejo organizations and repositories, then pushes branches "
-            "and tags. It does NOT yet migrate user accounts, standalone snippets, LFS objects, "
-            "wikis, or merge requests. Incremental Gitaly bundle chains are not yet supported. "
-            "The app asks for confirmation before making destination changes.",
+            "CURRENT PIPELINE SCOPE\\n"
+            "This app reads the local GitLab backup, maps users and namespaces, reconstructs "
+            "Gitaly repositories, and extracts LFS/uploads. Apply mode creates/reuses mapped "
+            "Forgejo users and organizations, creates repositories under their mapped owners, "
+            "pushes branches/tags and available LFS, publishes snippets, imports available wikis, "
+            "and converts merge requests to pull requests. Group membership/team permissions, "
+            "MR discussions/reviews, and upload attachment associations are not fully migrated. "
+            "New users receive random initial passwords in a local user-credentials.json file "
+            "with restrictive permissions; distribute them securely. Users must change passwords "
+            "at first login. Use localhost only when this app runs on the Forgejo host."
         )
         self.disclaimer.configure(state="disabled")
 
@@ -152,8 +155,8 @@ class MigratorApp(ctk.CTk):
             return
         if not dry_run and not messagebox.askyesno(
             "Confirm production Forgejo changes",
-            "This will create/reuse destination objects, push Git and LFS data, and create pull requests. "
-            "There is no automatic rollback. Confirm that the dry-run report has been reviewed and that "
+            "This will create/reuse user accounts, organizations and repositories, push Git/LFS data, and create pull requests. "
+            "New users get random temporary passwords in a local protected credentials file. There is no automatic rollback. Confirm that the dry-run report has been reviewed and that "
             "you have a verified backup of Forgejo before continuing.",
         ):
             return
