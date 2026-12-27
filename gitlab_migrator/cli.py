@@ -83,8 +83,10 @@ def main() -> int:
             version, user = ForgejoClient(config.forgejo).check()
             output = {"forgejo_version": version, "authenticated_user": user}
         elif args.command == "run":
-            config = load_config(args.config)
-            client = ForgejoClient(config.forgejo) if args.apply else None
+            client = None
+            if args.apply:
+                config = load_config(args.config)
+                client = ForgejoClient(config.forgejo)
             output = run_pipeline(args.archive, args.output, client, dry_run=not args.apply)
         else:
             raise ValueError(f"Unsupported command: {args.command}")
