@@ -164,7 +164,7 @@ def run_pipeline(
         )
         project_destinations = destination.pop("project_destinations", {})
         result["stages"]["destination"] = destination
-        result["destination_writes_performed"] = bool(
+        result["destination_writes_performed"] = result["destination_writes_performed"] or bool(
             destination["organizations_created"] or destination["repositories_created"]
             or destination["repositories_pushed"]
         )
@@ -173,6 +173,7 @@ def run_pipeline(
         result["stages"]["snippets"] = migrate_snippets(
             mapping_report, root / "bare", forgejo,
             progress=lambda stage, message: emit(stage, message),
+            user_mapping=user_mapping,
         )
         emit("wikis", "Importing available wiki repositories")
         result["stages"]["wikis"] = migrate_wikis(
