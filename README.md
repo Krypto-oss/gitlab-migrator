@@ -2,11 +2,11 @@
 
 Offline-first migration tooling for GitLab backup archives. No running GitLab instance, Omnibus restore, or Docker restore is required. The backup, database dump, and secrets remain on the operator's machine.
 
-> **Status: early implementation — not yet a complete migration.** The desktop app and one-shot CLI currently run archive inspection, manifest validation, repository payload extraction, supported full-bundle reconstruction, LFS/uploads archive extraction, and a Forgejo connectivity check. Database-backed identity mapping and destination object creation/pushing are still under development. The app clearly reports this and does not claim that migration is complete.
+> **Status: early implementation — not yet a complete migration.** The desktop app and one-shot CLI currently run archive inspection, manifest validation, repository payload extraction, supported full-bundle reconstruction, LFS/uploads archive extraction, and a Forgejo connectivity check. Database-backed identity mapping is implemented for the supported PostgreSQL COPY dump format; destination object creation/pushing is still under development. The app clearly reports this and does not claim that migration is complete.
 
 ## Desktop app
 
-Python 3.11+ and Git 2.30+ are required. Install the optional GUI dependency:
+Python 3.11+ and Git 2.30+ are required. Install the desktop and CLI dependencies:
 
 ```bash
 python -m venv .venv
