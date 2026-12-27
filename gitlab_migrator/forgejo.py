@@ -309,6 +309,7 @@ def provision_users(
         username = str(item.get("forgejo_username") or "").strip()
         gitlab_id = item.get("gitlab_user_id")
         if not username:
+            item["provisioning_status"] = "skipped_missing_mapping"
             skipped.append({"gitlab_user_id": gitlab_id, "reason": "Forgejo username mapping is blank"})
             continue
         existing = existing_by_username.get(username)
@@ -317,11 +318,13 @@ def provision_users(
             item["provisioning_status"] = "existing"
             continue
         if not item.get("create_user", False):
+            item["provisioning_status"] = "skipped_not_enabled"
             skipped.append({"gitlab_user_id": gitlab_id, "forgejo_username": username,
                             "reason": "account does not exist and create_user is disabled"})
             continue
         email = str(item.get("email") or "").strip()
         if not email:
+            item["provisioning_status"] = "skipped_missing_email"
             skipped.append({"gitlab_user_id": gitlab_id, "forgejo_username": username,
                             "reason": "GitLab user has no email address"})
             continue
