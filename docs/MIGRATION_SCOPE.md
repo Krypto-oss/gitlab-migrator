@@ -28,7 +28,7 @@ Merge request discussions, inline diff notes, approvals, reviewers, milestone/it
 - Numbered Gitaly bundles are applied in order and checked against the latest refs file; missing prerequisites and ambiguous chains fail closed.
 - Apply mode supports project repositories, standalone snippet repositories, available wiki repositories, LFS objects discovered from Git LFS pointers, and merge requests converted to pull requests.
 - Dry-run is the default and does not contact Forgejo. CLI apply requires `--apply`; GUI apply requires unchecking the dry-run control and confirming.
-- User identities are exported to `user-mapping.json`; automatic user provisioning and group/team membership migration remain manual because account creation, credential delivery, and permissions require administrator policy decisions.
+- Active non-bot user identities with email addresses are provisioned by default during apply, using the editable `user-mapping.json`. Existing operator changes to Forgejo usernames and `create_user` flags are preserved between runs. Newly created users receive random initial passwords stored in a local owner-only `user-credentials.json` file and must change them at first login. The administrator must distribute those credentials securely. Group/team membership migration remains manual.
 - Merge-request discussions, inline comments, approvals, reviewers, milestones, and iterations are not fully migrated. Merged requests are represented as closed pull requests, not re-merged.
 
 ## Planned execution model
@@ -39,7 +39,7 @@ Merge request discussions, inline diff notes, approvals, reviewers, milestone/it
 4. Reconstruct and validate Git repositories and wiki repositories.
 5. Produce a dry-run plan for Forgejo namespace and repository creation.
 6. Create destination objects and push Git history.
-7. Review user identity mapping and provision accounts/teams according to administrator policy.
+7. Review the user identity mapping, generated initial credentials, and destination account ownership. Assign organization teams and memberships separately.
 8. Validate counts, refs, LFS pointers/objects, snippets, wikis, and pull requests against the source archive before production cutover.
 
 Every mutating phase must be resumable and idempotent, with a checkpoint manifest keyed by source project ID and destination owner/repository.
