@@ -141,7 +141,13 @@ class MigratorApp(ctk.CTk):
             messagebox.showerror("Invalid Forgejo URL", "Enter an absolute http(s) Forgejo URL.")
             return
 
-        if not messagebox.askyesno(\n            "Confirm Forgejo changes",\n            "This will create or reuse organizations and repositories on the Forgejo server, then push Git branches and tags.\\n\\nExisting repositories may receive new refs, but remote-only refs will not be deleted. Continue?",\n        ):\n            return\n\n        os.environ["FORGEJO_URL"] = url.rstrip("/")
+        if not messagebox.askyesno(
+            "Confirm Forgejo changes",
+            "This will create or reuse organizations and repositories on the Forgejo server, then push Git branches and tags.\n\nExisting repositories may receive new refs, but remote-only refs will not be deleted. Continue?",
+        ):
+            return
+
+        os.environ["FORGEJO_URL"] = url.rstrip("/")
         if token:
             os.environ["FORGEJO_TOKEN"] = token
         else:
