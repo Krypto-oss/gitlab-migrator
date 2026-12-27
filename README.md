@@ -2,7 +2,7 @@
 
 Offline-first migration tooling for GitLab backup archives. The destination is configurable; no GitLab container or running GitLab instance is required.
 
-> **Status: early implementation.** The current CLI safely inspects GitLab backup archives, extracts Gitaly bundle/ref payloads (including snippet paths when present), reconstructs available full bundle snapshots, and checks a Forgejo 15.0+ API endpoint. Database-backed project/user/group/MR conversion, LFS object transfer, uploads, and end-to-end snippet conversion are not yet implemented. Do not treat this release as a complete migration tool.
+> **Status: early implementation.** The current CLI safely inspects GitLab backup archives, validates Gitaly repository manifests and their referenced payloads, extracts Gitaly bundle/ref payloads (including snippet paths when present), reconstructs available full bundle snapshots, and checks a Forgejo 15.0+ API endpoint. Database-backed project/user/group/MR conversion, LFS object transfer, uploads, and end-to-end snippet conversion are not yet implemented. Do not treat this release as a complete migration tool.
 
 ## Archive layout confirmed from the supplied GitLab 19.4.0 listing
 
@@ -38,7 +38,7 @@ gitlab-migrator inspect /path/to/*_gitlab_backup.tar
 # Extract repository, wiki, and snippet bundle/ref payloads
 gitlab-migrator extract-repositories /path/to/backup.tar --output ./work/repositories
 
-# Unpack nested LFS and uploads archives locally (does not upload them)\ngitlab-migrator extract-auxiliary /path/to/backup.tar --output ./work/auxiliary\n\n# Check the configured Forgejo server
+# Validate manifests and write a local JSON report\ngitlab-migrator inspect-manifests /path/to/backup.tar --output ./work/manifest-report.json\n\n# Unpack nested LFS and uploads archives locally (does not upload them)\ngitlab-migrator extract-auxiliary /path/to/backup.tar --output ./work/auxiliary\n\n# Check the configured Forgejo server
 export FORGEJO_URL=https://forgejo.example.com
 export FORGEJO_TOKEN='...'
 gitlab-migrator forgejo-check
@@ -68,13 +68,13 @@ Then run `gitlab-migrator --config migrator.toml forgejo-check`.
 | Command | Purpose |
 |---|---|
 | `inspect` | List backup metadata and relevant archive components |
-| `extract-repositories` | Extract repository, wiki, and snippet Gitaly bundle/ref payloads and reconstruct available full snapshots |\n| `extract-auxiliary` | Safely unpack nested LFS and uploads TAR.GZ members into separate local directories |
+| `extract-repositories` | Extract repository, wiki, and snippet Gitaly bundle/ref payloads and reconstruct available full snapshots |\n| `extract-auxiliary` | Safely unpack nested LFS and uploads TAR.GZ members into separate local directories |\n| `inspect-manifests` | Validate Gitaly TOML manifests and report whether each referenced bundle/ref is present |
 | `forgejo-check` | Verify server identity/version and token authentication |
 
 ## Roadmap
 
 1. Read-only database import and GitLab project/group/user/snippet/MR mapping.
-2. Parse repository manifests and reconcile them with database records.
+2. Reconcile the new manifest inventory with GitLab database records to map hashed paths to project/snippet IDs.
 3. Forgejo organization, team, user, and repository creation with an explicit mapping file.
 4. Git LFS object extraction and transfer; handle `lfs.tar.gz`.
 5. Upload migration where a compatible destination representation exists.
