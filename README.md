@@ -2,7 +2,7 @@
 
 Offline-first migration tooling for GitLab backup archives. No running GitLab instance, Omnibus restore, or Docker restore is required. The backup, database dump, and secrets remain on the operator's machine.
 
-> **Status: early implementation — not yet a complete migration.** The desktop app and one-shot CLI currently run archive inspection, manifest validation, repository payload extraction, supported full-bundle reconstruction, LFS/uploads archive extraction, and a Forgejo connectivity check. Database-backed identity mapping is implemented for the supported PostgreSQL COPY dump format; destination object creation/pushing is still under development. The app clearly reports this and does not claim that migration is complete.
+> **Status: early implementation — not yet a complete migration.** The desktop app and one-shot CLI run archive inspection, manifest validation, local database identity mapping, repository payload extraction, supported full-bundle reconstruction, LFS/uploads archive extraction, Forgejo organization/repository creation or reuse, and Git branch/tag pushes. User accounts, snippets, LFS object transfer, wikis, merge requests, and incremental bundle chains remain out of scope for this implementation. The app clearly reports this and does not claim that migration is complete.
 
 ## Desktop app
 
@@ -17,7 +17,7 @@ uv pip install -r requirements.txt
 gitlab-migrator-gui
 ```
 
-In the app, select the GitLab backup TAR, choose a working directory, enter the Forgejo URL and an API token, then run the pipeline. The token is read into process memory only; it is not written to the run report. The original backup is not modified.
+In the app, select the GitLab backup TAR, choose a working directory, enter the Forgejo URL and an API token, then run the pipeline. The app asks for confirmation before it creates/reuses destination organizations and repositories and pushes branches/tags. The token is read into process memory and an ephemeral askpass helper environment only; it is not written to reports or Git remote URLs. The original backup is not modified.
 
 ## One-shot CLI
 
@@ -68,6 +68,6 @@ The supplied GitLab 19.4.0 archive listing showed 70 project `001.bundle` files 
 - The program does not need GitLab secrets for the current offline extraction stages.
 - Extraction validates archive paths and writes under the selected working directory.
 - Use a fresh working directory. Existing reconstructed repositories are not overwritten.
-- The current pipeline performs no Forgejo writes.
+- The pipeline creates/reuses destination organizations and repositories and pushes branches/tags after explicit confirmation in the GUI. CLI runs perform these destination writes when configured with a valid token.
 
 See [docs/FORMAT.md](docs/FORMAT.md) and [docs/MIGRATION_SCOPE.md](docs/MIGRATION_SCOPE.md) for format notes and scope.
