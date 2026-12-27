@@ -366,6 +366,6 @@ def push_existing_pipeline(
         or result["stages"]["lfs"]["pushed"]
     )
     result["report_path"] = str(root / "push-only-report.json")
-    (root / "push-only-report.json").write_text(json.dumps(result, indent=2) + "\\n", encoding="utf-8")
+    (root / "push-only-report.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     emit("complete", "Push-only run finished; review push-only-report.json and all skipped/warning entries")
     return result
