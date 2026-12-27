@@ -26,7 +26,19 @@ def _check_refs(refs_file: Path, target: Path) -> None:
     for line in refs_file.read_text(encoding="utf-8", errors="replace").splitlines():
         fields = line.split()
         if len(fields) >= 2 and re.fullmatch(r"[0-9a-fA-F]{40,64}", fields[0]):
-            expected.add((fields[0].lower(), fields[1]))
+            # Gitaly refs snapshots can include the special pseudo-ref HEAD.
+            # HEAD is not returned by git show-ref, so validate its object
+            # separately rather than treating it as an ordinary named ref.
+            if fields[1] == "HEAD":
+                try:
+                    _git("cat-file", "-e", f"{fields[0]}^{{object}}", cwd=target)
+                except RuntimeError as exc:
+                    raise RuntimeError(
+                        f"HEAD object {fields[0]} from {refs_file} is missing "
+                        "after bundle reconstruction"
+                    ) from exc
+            else:
+                expected.add((fields[0].lower(), fields[1]))
     actual_text = _git("show-ref", cwd=target)
     actual = {tuple(line.split(maxsplit=1)) for line in actual_text.splitlines() if " " in line}
     missing = expected - {(sha.lower(), ref) for sha, ref in actual}
