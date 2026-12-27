@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .archive import extract_auxiliary_archives, extract_repository_payloads, inspect_archive
 from .config import load_config
+from .db_mapping import map_database_to_manifests, write_database_mapping
 from .forgejo import ForgejoClient
 from .gitaly import reconstruct
 from .manifests import inspect_manifests, write_manifest_report
@@ -33,6 +34,10 @@ def build_parser() -> argparse.ArgumentParser:
     manifests = sub.add_parser("inspect-manifests", help="Validate Gitaly manifests and referenced files")
     manifests.add_argument("archive")
     manifests.add_argument("--output")
+
+    dbmap = sub.add_parser("map-database", help="Map GitLab database entities to Gitaly repository manifests")
+    dbmap.add_argument("archive")
+    dbmap.add_argument("--output", required=True, help="Output JSON mapping report")
 
     sub.add_parser("forgejo-check", help="Check Forgejo 15.0+ API connectivity and authentication")
 
@@ -66,6 +71,11 @@ def main() -> int:
             if args.output:
                 write_manifest_report(output, args.output)
                 output["report_written"] = str(Path(args.output).expanduser())
+        elif args.command == "map-database":
+            manifest_report = inspect_manifests(args.archive)
+            output = map_database_to_manifests(args.archive, manifest_report)
+            write_database_mapping(output, args.output)
+            output["report_written"] = str(Path(args.output).expanduser())
         elif args.command == "forgejo-check":
             config = load_config(args.config)
             version, user = ForgejoClient(config.forgejo).check()
