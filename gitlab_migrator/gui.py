@@ -69,7 +69,7 @@ class MigratorApp(ctk.CTk):
         self.disclaimer.grid(row=3, column=0, padx=22, pady=(12, 6), sticky="ew")
         self.disclaimer.insert(
             "1.0",
-            "CURRENT PIPELINE SCOPE\\n"
+            "CURRENT PIPELINE SCOPE\n"
             "This app reads the local GitLab backup, maps users and namespaces, reconstructs "
             "Gitaly repositories, and extracts LFS/uploads. Apply mode creates/reuses mapped "
             "Forgejo users and organizations, creates repositories under their mapped owners, "
