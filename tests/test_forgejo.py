@@ -67,6 +67,21 @@ class ForgejoDestinationTests(unittest.TestCase):
         self.assertEqual(repo["full_name"], "alice/project")
         self.assertEqual(client.request.call_args_list[1].args[0], "/admin/users/alice/repos")
 
+    def test_required_owner_without_creatable_account_fails_before_user_creation(self):
+        import tempfile
+        from pathlib import Path
+        from gitlab_migrator.forgejo import provision_users
+
+        client = Mock()
+        client.get_user.return_value = None
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(RuntimeError, "cannot be created"):
+                provision_users([{
+                    "gitlab_user_id": 7, "forgejo_username": "alice",
+                    "email": "", "create_user": False,
+                }], client, Path(tmp) / "credentials.json", required_user_ids={7})
+            client.ensure_user.assert_not_called()
+
     def test_provision_users_keeps_password_out_of_report(self):
         import json
         import tempfile
