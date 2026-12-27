@@ -58,6 +58,12 @@ class MigratorApp(ctk.CTk):
 
         self.url = self._field(form, 2, "Forgejo URL", os.environ.get("FORGEJO_URL", "https://forgejo.example.com"))
         self.token = self._field(form, 3, "Forgejo API token", "", show="•")
+        self.dry_run_var = tk.BooleanVar(value=True)
+        self.dry_run_check = ctk.CTkCheckBox(
+            form, text="Dry run only — do not write to Forgejo (recommended)",
+            variable=self.dry_run_var,
+        )
+        self.dry_run_check.grid(row=4, column=1, padx=8, pady=(2, 10), sticky="w")
 
         self.disclaimer = ctk.CTkTextbox(self, height=105, wrap="word")
         self.disclaimer.grid(row=3, column=0, padx=22, pady=(12, 6), sticky="ew")
@@ -137,35 +143,36 @@ class MigratorApp(ctk.CTk):
         if not workdir:
             messagebox.showerror("Working directory required", "Choose a working directory.")
             return
-        if not url.startswith(("http://", "https://")):
+        dry_run = self.dry_run_var.get()
+        if not dry_run and not url.startswith(("http://", "https://")):
             messagebox.showerror("Invalid Forgejo URL", "Enter an absolute http(s) Forgejo URL.")
             return
-
-        if not messagebox.askyesno(
-            "Confirm Forgejo changes",
-            "This will create or reuse organizations and repositories on the Forgejo server, then push Git branches and tags.\n\nExisting repositories may receive new refs, but remote-only refs will not be deleted. Continue?",
+        if not dry_run and not token:
+            messagebox.showerror("Forgejo token required", "Enter an API token for the apply run.")
+            return
+        if not dry_run and not messagebox.askyesno(
+            "Confirm production Forgejo changes",
+            "This will create/reuse destination objects, push Git and LFS data, and create pull requests. "
+            "There is no automatic rollback. Confirm that the dry-run report has been reviewed and that "
+            "you have a verified backup of Forgejo before continuing.",
         ):
             return
 
-        os.environ["FORGEJO_URL"] = url.rstrip("/")
-        if token:
-            os.environ["FORGEJO_TOKEN"] = token
-        else:
-            os.environ.pop("FORGEJO_TOKEN", None)
-        client = ForgejoClient(ForgejoConfig(url=url.rstrip("/")))
+        client = ForgejoClient(ForgejoConfig(url=url.rstrip("/"), token_value=token)) if not dry_run else None
         self.run_button.configure(state="disabled")
         self.progress.start()
         self._log("Starting. Original backup remains untouched.")
         self.worker = threading.Thread(
-            target=self._work, args=(archive, workdir, client), daemon=True
+            target=self._work, args=(archive, workdir, client, dry_run), daemon=True
         )
         self.worker.start()
 
-    def _work(self, archive: str, workdir: str, client: ForgejoClient):
+    def _work(self, archive: str, workdir: str, client: ForgejoClient | None, dry_run: bool):
         try:
             report = run_pipeline(
                 archive, workdir, client,
                 progress=lambda stage, message: self.events.put(("log", f"[{stage}] {message}")),
+                dry_run=dry_run,
             )
             self.events.put(("done", report))
         except Exception as exc:
@@ -182,15 +189,21 @@ class MigratorApp(ctk.CTk):
                     self._log("Repository creation and Git ref push stages completed. Check the report for skipped items and remaining migration categories.")
                     self.progress.stop()
                     self.run_button.configure(state="normal")
-                    destination = payload.get("stages", {}).get("destination", {})
-                    created = len(destination.get("organizations_created", [])) + len(destination.get("repositories_created", []))
-                    pushed = len(destination.get("repositories_pushed", []))
-                    skipped = len(destination.get("repositories_skipped", []))
-                    messagebox.showinfo(
-                        "Pipeline finished",
-                        f"Pipeline finished. Created {created} Forgejo objects, pushed {pushed} repositories, and skipped {skipped}.\\n\\n"
-                        f"Migration is not complete; see the report for remaining work.\\n\\nReport: {payload['report_path']}",
-                    )
+                    if payload.get("mode") == "dry-run":
+                        messagebox.showinfo(
+                            "Dry run complete",
+                            "No Forgejo API calls or destination writes were performed. Review the plan and reports before an apply run.\n\n"
+                            f"Report: {payload['report_path']}",
+                        )
+                    else:
+                        destination = payload.get("stages", {}).get("destination", {})
+                        pushed = len(destination.get("repositories_pushed", []))
+                        messagebox.showinfo(
+                            "Apply run finished",
+                            f"Apply run finished. Pushed {pushed} project repositories. Review all stage reports; "
+                            "the migration is not automatically certified complete.\n\n"
+                            f"Report: {payload['report_path']}",
+                        )
                 elif kind == "error":
                     self._log(f"ERROR: {payload}")
                     self.progress.stop()
