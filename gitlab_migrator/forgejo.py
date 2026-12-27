@@ -237,6 +237,7 @@ def provision_users(
     client: ForgejoClient,
     credentials_path: str | Path,
     progress=None,
+    required_user_ids: set[int] | None = None,
 ) -> dict:
     """Create opted-in users and keep generated first-login passwords in a private local file."""
     import secrets
@@ -254,6 +255,29 @@ def provision_users(
             raise RuntimeError("Existing user-credentials.json must contain a JSON object")
 
     created, reused, skipped = [], [], []
+    by_id = {
+        int(item["gitlab_user_id"]): item for item in user_mapping
+        if item.get("gitlab_user_id") is not None
+    }
+    existing_by_username = {}
+    for item in user_mapping:
+        username = str(item.get("forgejo_username") or "").strip()
+        if username and username not in existing_by_username:
+            existing_by_username[username] = client.get_user(username)
+    for ident in (required_user_ids or set()):
+        item = by_id.get(int(ident))
+        if item is None:
+            raise RuntimeError(f"GitLab user {ident} owns a repository/snippet but has no user-mapping.json entry")
+        username = str(item.get("forgejo_username") or "").strip()
+        if not username:
+            raise RuntimeError(f"GitLab user {ident} owns a repository/snippet but has no Forgejo username mapping")
+        if existing_by_username.get(username) is None and (
+            not item.get("create_user") or not str(item.get("email") or "").strip()
+        ):
+            raise RuntimeError(
+                f"GitLab user {ident} maps to '{username}', but that Forgejo account does not exist "
+                "and cannot be created from the current mapping (check create_user and email)."
+            )
 
     def persist_credentials():
         temp = credentials_file.with_suffix(credentials_file.suffix + ".tmp")
@@ -274,7 +298,7 @@ def provision_users(
         if not username:
             skipped.append({"gitlab_user_id": gitlab_id, "reason": "Forgejo username mapping is blank"})
             continue
-        existing = client.get_user(username)
+        existing = existing_by_username.get(username)
         if existing is not None:
             reused.append(username)
             item["provisioning_status"] = "existing"
