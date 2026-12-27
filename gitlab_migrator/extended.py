@@ -132,7 +132,8 @@ def validate_destination_names(mapping: dict, user_mapping: list[dict] | None = 
     return {"validated": True, "destinations": planned, "organization_names": sorted(org_sources)}
 
 
-def build_migration_plan(mapping: dict, bare_root: str | Path, auxiliary_root: str | Path) -> dict:
+def build_migration_plan(mapping: dict, bare_root: str | Path, auxiliary_root: str | Path,
+                        user_mapping: list[dict] | None = None) -> dict:
     """Build a local-only plan. This function makes no Forgejo API calls."""
     root = Path(bare_root).resolve()
     projects, snippets = [], []
@@ -157,7 +158,7 @@ def build_migration_plan(mapping: dict, bare_root: str | Path, auxiliary_root: s
     auxiliary = Path(auxiliary_root)
     lfs_files = sum(1 for p in (auxiliary / "lfs").rglob("*") if p.is_file()) if (auxiliary / "lfs").exists() else 0
     try:
-        names = validate_destination_names(mapping)
+        names = validate_destination_names(mapping, user_mapping)
     except ValueError as exc:
         names = {"validated": False, "error": str(exc)}
     return {
@@ -171,7 +172,7 @@ def build_migration_plan(mapping: dict, bare_root: str | Path, auxiliary_root: s
         "lfs_archive_files_available": lfs_files,
         "warnings": [
             "This plan does not validate Forgejo permissions or destination collisions.",
-            "User accounts and group membership are not provisioned; user identity mapping requires administrator review.",
+            "Group membership/team permissions are not migrated and must be assigned separately.",
             "GitLab wiki bundle availability must be checked per project.",
             "GitLab merged merge requests are represented as closed Forgejo pull requests with source state preserved, not auto-merged.",
         ],
