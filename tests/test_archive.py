@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from gitlab_migrator.archive import extract_auxiliary_archives, extract_repository_payloads, inspect_archive
+from gitlab_migrator.manifests import inspect_manifests
 
 
 class ArchiveTests(unittest.TestCase):
@@ -78,6 +79,47 @@ class ArchiveTests(unittest.TestCase):
                 outer.addfile(info, io.BytesIO(nested_bytes))
             with self.assertRaises(ValueError):
                 extract_auxiliary_archives(archive, Path(tmp) / "out")
+
+    def test_inspects_manifest_steps_and_checks_payload_presence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "backup.tar"
+            manifest = b"""object_format = 'sha1'
+head_reference = 'refs/heads/main'
+[[steps]]
+bundle_path = '@hashed/aa/bb/repo.git/backup/001.bundle'
+ref_path = '@hashed/aa/bb/repo.git/backup/001.refs'
+"""
+            with tarfile.open(archive, "w") as tar:
+                entries = [
+                    ("repositories/manifests/default/@hashed/aa/bb/repo.git/backup-id.toml", manifest),
+                    ("repositories/default/@hashed/aa/bb/repo.git/backup/001.bundle", b"bundle"),
+                    ("repositories/default/@hashed/aa/bb/repo.git/backup/001.refs", b"refs"),
+                ]
+                for name, data in entries:
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+            report = inspect_manifests(str(archive))
+            self.assertEqual(report["manifest_count"], 1)
+            self.assertEqual(report["step_count"], 1)
+            self.assertEqual(report["bundle_paths_present"], 1)
+            self.assertEqual(report["ref_paths_present"], 1)
+            self.assertEqual(report["invalid_manifest_count"], 0)
+            self.assertEqual(report["manifests"][0]["repository_path"], "@hashed/aa/bb/repo.git")
+
+    def test_rejects_manifest_path_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "backup.tar"
+            manifest = b"""[[steps]]
+bundle_path = '../outside.bundle'
+"""
+            with tarfile.open(archive, "w") as tar:
+                info = tarfile.TarInfo("repositories/manifests/default/@hashed/repo.git/backup.toml")
+                info.size = len(manifest)
+                tar.addfile(info, io.BytesIO(manifest))
+            report = inspect_manifests(str(archive))
+            self.assertEqual(report["invalid_manifest_count"], 1)
+            self.assertIn("Unsafe bundle_path", report["errors"][0]["error"])
 
     def test_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
