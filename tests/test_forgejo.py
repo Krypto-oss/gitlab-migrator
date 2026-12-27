@@ -6,6 +6,22 @@ from gitlab_migrator.forgejo import ForgejoClient, _forgejo_slug
 
 class ForgejoDestinationTests(unittest.TestCase):
     """Exercise API idempotency and repository naming."""
+    def test_git_clone_url_is_rewritten_to_direct_local_origin(self):
+        from gitlab_migrator.config import ForgejoConfig
+        client = ForgejoClient(ForgejoConfig(url="http://127.0.0.1:3000"))
+        self.assertEqual(
+            client.local_clone_url("https://forgejo.example.org/alice/demo.git", "alice", "demo"),
+            "http://127.0.0.1:3000/alice/demo.git",
+        )
+
+    def test_git_clone_url_preserves_configured_context_path(self):
+        from gitlab_migrator.config import ForgejoConfig
+        client = ForgejoClient(ForgejoConfig(url="http://127.0.0.1:3000/forgejo"))
+        self.assertEqual(
+            client.local_clone_url("https://forgejo.example.org/alice/demo.git", "alice", "demo"),
+            "http://127.0.0.1:3000/forgejo/alice/demo.git",
+        )
+
     def test_slug_normalizes_nested_names(self):
         self.assertEqual(_forgejo_slug("Platform / Core Services"), "platform-core-services")
 
