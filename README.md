@@ -27,7 +27,7 @@ uv pip install -r requirements.txt
 gitlab-migrator-gui
 ```
 
-Select the local GitLab backup TAR and a fresh working directory. Dry-run is checked by default. Review `migration-report.json`, `manifest-report.json`, `database-mapping.json`, and `user-mapping.json`. Uncheck dry-run only for an explicitly confirmed apply run. The token is held in memory and passed to temporary Git askpass environments; it is not written to reports or remote URLs.
+Select the local GitLab backup TAR and a working directory. Choose **Full pipeline** for the ordinary dry-run/apply flow, or **Push existing artifacts only** to reuse the completed dry-run outputs without rebuilding. Dry-run is checked by default for the full pipeline; push-only always performs a real apply after confirmation. Review `migration-report.json`, `manifest-report.json`, `database-mapping.json`, and `user-mapping.json`. Uncheck dry-run only for an explicitly confirmed apply run. The token is held in memory and passed to temporary Git askpass environments; it is not written to reports or remote URLs.
 
 ## CLI
 
@@ -44,6 +44,14 @@ export FORGEJO_URL=http://127.0.0.1:3000
 export FORGEJO_TOKEN='your-token'
 gitlab-migrator --config migrator.toml run /path/to/gitlab-backup.tar --output ./migration-work --apply
 ```
+
+If you already completed the local dry-run and have reviewed the mappings, push the existing reconstructed artifacts without re-reading the TAR or rebuilding repositories:
+
+```bash
+gitlab-migrator --config migrator.toml push-existing --work-dir ./migration-work
+```
+
+This push-only command requires `database-mapping.json`, `user-mapping.json`, `bare/`, and `auxiliary/` from the completed dry-run. It still performs destination-name and LFS integrity preflights, then provisions only users enabled in `user-mapping.json`, creates/reuses destination repositories, pushes Git/LFS, snippets, available wikis, and merge-request pull requests. It writes `push-only-report.json`. It does not inspect the source archive, extract payloads, or reconstruct bundle chains. It is not a dry-run: it writes to Forgejo and is not transactional.
 
 Never put a token in the config file or commit it. Use an administrator token with write access to admin, repository, organization, and issue/pull-request operations, and unrestricted access to all repositories (not a public-only or repository-restricted token). Forgejo 15 has scoped tokens; a token that can only read admin endpoints will not be able to create users. The app uses the configured direct Forgejo origin for Git and LFS pushes, even if the API returns a public clone URL. If Anubis blocks the public domain, set `FORGEJO_URL` to the direct local Forgejo URL (for example `http://127.0.0.1:3000`) only when the migrator runs on the Forgejo host. If it runs elsewhere, use a private network URL or SSH tunnel instead.
 
