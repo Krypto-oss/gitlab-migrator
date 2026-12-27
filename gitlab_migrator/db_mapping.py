@@ -30,8 +30,8 @@ _TABLE_COLUMNS = {
     "snippets": {"id", "title", "file_name", "description", "author_id", "project_id",
                  "visibility_level", "created_at", "updated_at"},
     "merge_requests": {"id", "iid", "project_id", "title", "description", "state",
-                       "source_branch", "target_branch", "author_id", "assignee_id",
-                       "created_at", "updated_at", "merged_at", "closed_at"},
+                       "source_branch", "target_branch", "source_project_id", "target_project_id",
+                       "author_id", "assignee_id", "created_at", "updated_at", "merged_at", "closed_at"},
 }
 
 def _columns(raw: str) -> list[str]:
@@ -230,7 +230,10 @@ def map_database_to_manifests(archive: str | Path, manifest_report: dict[str, An
             continue
         merge_requests.append({
             "id": ident, "iid": _as_int(row.get("iid")),
-            "project_id": _as_int(row.get("project_id")), "title": row.get("title"),
+            "project_id": _as_int(row.get("project_id")),
+            "source_project_id": _as_int(row.get("source_project_id")),
+            "target_project_id": _as_int(row.get("target_project_id")),
+            "title": row.get("title"),
             "description": row.get("description"), "state": row.get("state"),
             "source_branch": row.get("source_branch"), "target_branch": row.get("target_branch"),
             "author_id": _as_int(row.get("author_id")),
