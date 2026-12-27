@@ -17,6 +17,48 @@ class ForgejoDestinationTests(unittest.TestCase):
         self.assertEqual(result["username"], "acme")
         client.request.assert_called_once_with("/orgs/acme")
 
+    def test_admin_user_and_user_repository_endpoints(self):
+        client = ForgejoClient.__new__(ForgejoClient)
+        client.get_user = Mock(return_value=None)
+        client.get_repository = Mock(return_value=None)
+        client.request = Mock(side_effect=[
+            {"login": "alice"},
+            {"full_name": "alice/project"},
+        ])
+        user, created_user = client.ensure_user("alice", "alice@example.invalid", "Alice", "temporary")
+        self.assertTrue(created_user)
+        self.assertEqual(user["login"], "alice")
+        self.assertEqual(client.request.call_args_list[0].args[0], "/admin/users")
+        self.assertTrue(client.request.call_args_list[0].args[2]["must_change_password"])
+        repo, created_repo = client.ensure_user_repository("alice", "project", private=True)
+        self.assertTrue(created_repo)
+        self.assertEqual(repo["full_name"], "alice/project")
+        self.assertEqual(client.request.call_args_list[1].args[0], "/admin/users/alice/repos")
+
+    def test_provision_users_keeps_password_out_of_report(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from gitlab_migrator.forgejo import provision_users
+
+        client = Mock()
+        client.get_user.return_value = None
+        client.ensure_user.return_value = ({"login": "alice"}, True)
+        with tempfile.TemporaryDirectory() as tmp:
+            credentials_path = Path(tmp) / "user-credentials.json"
+            mapping = [{
+                "gitlab_user_id": 7, "forgejo_username": "alice",
+                "email": "alice@example.invalid", "full_name": "Alice",
+                "create_user": True,
+            }]
+            report = provision_users(mapping, client, credentials_path)
+            credentials = json.loads(credentials_path.read_text())
+            self.assertIn("alice", credentials)
+            self.assertTrue(credentials["alice"]["password"])
+            self.assertTrue(credentials["alice"]["must_change_password"])
+            self.assertNotIn("password", json.dumps(report))
+            self.assertEqual(report["users_created"], ["alice"])
+
     def test_ensure_repository_creates_when_missing(self):
         client = ForgejoClient.__new__(ForgejoClient)
         client.get_repository = Mock(return_value=None)
