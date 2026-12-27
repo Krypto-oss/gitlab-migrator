@@ -253,3 +253,119 @@ def run_pipeline(
     report_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     emit("complete", "Pipeline finished; review migration-report.json and all skipped/warning entries")
     return result
+
+
+
+def push_existing_pipeline(
+    work_dir: str | Path,
+    forgejo: ForgejoClient,
+    progress: Progress | None = None,
+) -> dict:
+    """Push previously reconstructed artifacts; never reads or rebuilds the source TAR."""
+    root = Path(work_dir).expanduser().resolve()
+    mapping_path = root / "database-mapping.json"
+    users_path = root / "user-mapping.json"
+    bare_root = root / "bare"
+    auxiliary_root = root / "auxiliary"
+    for required in (mapping_path, users_path, bare_root, auxiliary_root):
+        if not required.exists():
+            raise FileNotFoundError(
+                f"Push-only input is missing: {required}. Run the local dry-run first."
+            )
+    if not mapping_path.is_file() or not users_path.is_file():
+        raise ValueError("database-mapping.json and user-mapping.json must be files")
+    mapping_report = json.loads(mapping_path.read_text(encoding="utf-8"))
+    user_mapping = json.loads(users_path.read_text(encoding="utf-8"))
+    if not isinstance(mapping_report, dict) or not isinstance(user_mapping, list):
+        raise ValueError("Migration mapping files have invalid JSON structure")
+    if not any(p.is_dir() and (p / "HEAD").is_file() for p in bare_root.rglob("*")):
+        raise ValueError(f"No reconstructed bare Git repositories found under {bare_root}")
+
+    def emit(stage: str, message: str) -> None:
+        if progress:
+            progress(stage, message)
+
+    result = {
+        "work_dir": str(root),
+        "mode": "push-only",
+        "source_archive_read": False,
+        "extraction_performed": False,
+        "reconstruction_performed": False,
+        "destination_writes_performed": False,
+        "migration_complete": False,
+        "stages": {},
+        "limitations": [
+            "This mode trusts the existing local database mapping and reconstructed repositories; it does not re-read or validate the original backup TAR.",
+            "GitLab group membership/team permissions, MR discussions/reviews, and upload attachment associations are not fully migrated.",
+            "GitLab CI/CD, artifacts, packages, runners, and registry data are out of scope.",
+        ],
+    }
+
+    emit("preflight", "Checking destination naming and Git LFS integrity before destination writes")
+    result["stages"]["destination_name_preflight"] = validate_destination_names(mapping_report, user_mapping)
+    result["stages"]["lfs_preflight"] = validate_lfs_preflight(
+        mapping_report, bare_root, auxiliary_root / "lfs"
+    )
+    emit("forgejo", "Checking Forgejo version and administrator authentication")
+    version, user = forgejo.check()
+    result["stages"]["forgejo_check"] = {
+        "version": version,
+        "authenticated_user": user.get("login") if isinstance(user, dict) else None,
+        "reachable": True,
+    }
+
+    emit("users", "Reusing existing mapped Forgejo users or creating enabled missing users")
+    result["stages"]["users"] = provision_users(
+        user_mapping, forgejo, root / "user-credentials.json",
+        progress=lambda stage, message: emit(stage, message),
+        required_user_ids=_required_user_ids(mapping_report),
+    )
+    users_path.write_text(json.dumps(user_mapping, indent=2) + "\\n", encoding="utf-8")
+    result["destination_writes_performed"] = bool(result["stages"]["users"]["users_created"])
+
+    emit("destination", "Creating/reusing Forgejo organizations and user-owned project repositories")
+    destination = migrate_repositories(
+        mapping_report, bare_root, forgejo,
+        progress=lambda stage, message: emit(stage, message),
+        user_mapping=user_mapping,
+    )
+    project_destinations = destination.pop("project_destinations", {})
+    result["stages"]["destination"] = destination
+    result["destination_writes_performed"] = result["destination_writes_performed"] or bool(
+        destination["organizations_created"] or destination["repositories_created"]
+        or destination["repositories_pushed"]
+    )
+
+    emit("snippets", "Creating/reusing standalone snippet repositories and pushing them")
+    result["stages"]["snippets"] = migrate_snippets(
+        mapping_report, bare_root, forgejo,
+        progress=lambda stage, message: emit(stage, message),
+        user_mapping=user_mapping,
+    )
+    emit("wikis", "Importing available wiki repositories")
+    result["stages"]["wikis"] = migrate_wikis(
+        project_destinations, bare_root, forgejo,
+        progress=lambda stage, message: emit(stage, message),
+    )
+    emit("lfs", "Verifying and uploading Git LFS objects")
+    result["stages"]["lfs"] = migrate_lfs(
+        project_destinations, mapping_report, bare_root,
+        auxiliary_root / "lfs", forgejo,
+        progress=lambda stage, message: emit(stage, message),
+    )
+    emit("merge_requests", "Converting merge requests to Forgejo pull requests")
+    result["stages"]["merge_requests"] = migrate_merge_requests(
+        mapping_report, project_destinations, forgejo,
+        progress=lambda stage, message: emit(stage, message),
+    )
+    result["destination_writes_performed"] = result["destination_writes_performed"] or bool(
+        result["stages"]["snippets"]["repositories_created"]
+        or result["stages"]["snippets"]["repositories_pushed"]
+        or result["stages"]["merge_requests"]["created"]
+        or result["stages"]["wikis"]["pushed"]
+        or result["stages"]["lfs"]["pushed"]
+    )
+    result["report_path"] = str(root / "push-only-report.json")
+    (root / "push-only-report.json").write_text(json.dumps(result, indent=2) + "\\n", encoding="utf-8")
+    emit("complete", "Push-only run finished; review push-only-report.json and all skipped/warning entries")
+    return result
