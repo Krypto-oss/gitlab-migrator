@@ -1,4 +1,4 @@
-"""One-shot orchestration for offline extraction and Forgejo repository import."""
+"""One-shot orchestration for offline extraction and Forgejo import."""
 from __future__ import annotations
 
 import json
@@ -6,8 +6,12 @@ from pathlib import Path
 from typing import Callable
 
 from .archive import extract_auxiliary_archives, extract_repository_payloads, inspect_archive
-from .forgejo import ForgejoClient, migrate_repositories
 from .db_mapping import map_database_to_manifests, write_database_mapping
+from .extended import (
+    build_migration_plan, migrate_lfs, migrate_merge_requests,
+    migrate_snippets, migrate_wikis,
+)
+from .forgejo import ForgejoClient, migrate_repositories
 from .gitaly import reconstruct
 from .manifests import inspect_manifests, write_manifest_report
 
@@ -19,8 +23,9 @@ def run_pipeline(
     work_dir: str | Path,
     forgejo: ForgejoClient | None = None,
     progress: Progress | None = None,
+    dry_run: bool = True,
 ) -> dict:
-    """Run every currently supported stage and save a local run report."""
+    """Run extraction and mapping; destination changes require explicit dry_run=False."""
     source = Path(archive).expanduser().resolve()
     root = Path(work_dir).expanduser().resolve()
     if not source.is_file():
@@ -37,10 +42,12 @@ def run_pipeline(
         "stages": {},
         "destination_writes_performed": False,
         "migration_complete": False,
+        "mode": "dry-run" if dry_run else "apply",
         "limitations": [
-            "Forgejo user accounts, snippets, LFS objects, wikis, and merge requests are not yet migrated.",
-            "Only full 001.bundle snapshots are reconstructed; incremental bundle chains are not yet applied.",
-            "The supplied archive listing showed wiki refs but no wiki bundle payloads; actual wiki recovery depends on archive contents.",
+            "Forgejo user accounts, teams, and group membership are not provisioned; user identity mapping requires administrator review.",
+            "Only repository data present in the backup can be restored; the supplied archive listing showed no wiki bundle payloads.",
+            "GitLab merged merge requests are imported as closed pull requests with original state recorded, not auto-merged.",
+            "GitLab CI/CD, artifacts, packages, runners, and registry data are out of scope.",
         ],
     }
 
@@ -67,6 +74,15 @@ def run_pipeline(
             "projects_without_repository_manifest", "snippets_with_repository_manifest",
             "snippets_without_repository_manifest")
     }
+    user_mapping = [
+        {"gitlab_user_id": user.get("id"), "gitlab_username": user.get("username"),
+         "email": user.get("email"), "suggested_forgejo_username": user.get("username"),
+         "provisioning_status": "administrator_review_required"}
+        for user in mapping_report.get("users", [])
+    ]
+    (root / "user-mapping.json").write_text(
+        json.dumps(user_mapping, indent=2) + "\n", encoding="utf-8"
+    )
 
     emit("repositories", "Extracting repository bundles and refs")
     payloads = extract_repository_payloads(source, root / "payload")
@@ -75,12 +91,12 @@ def run_pipeline(
         "payload_directory": str(root / "payload"),
     }
 
-    emit("reconstruct", "Reconstructing supported full Git bundle snapshots")
+    emit("reconstruct", "Reconstructing ordered Gitaly bundle chains")
     bare_repositories = reconstruct(root / "payload", root / "bare")
     result["stages"]["reconstruct"] = {
         "bare_repositories_created": len(bare_repositories),
         "repositories": [str(path) for path in bare_repositories],
-        "note": "Incremental bundle chains are not yet reconstructed.",
+        "note": "All numbered bundles are applied in order; a gap or missing prerequisite aborts reconstruction.",
     }
 
     emit("auxiliary", "Extracting nested LFS and uploads archives")
@@ -90,7 +106,17 @@ def run_pipeline(
         for kind, paths in auxiliary.items()
     }
 
-    if forgejo is not None:
+    if dry_run:
+        result["stages"]["plan"] = build_migration_plan(
+            mapping_report, root / "bare", root / "auxiliary"
+        )
+        result["stages"]["destination"] = {
+            "applied": False,
+            "reason": "Dry-run is the default. Pass --apply only after reviewing the local plan.",
+        }
+    else:
+        if forgejo is None:
+            raise ValueError("Forgejo client is required when dry_run=False")
         emit("forgejo", "Checking Forgejo version and authentication")
         version, user = forgejo.check()
         result["stages"]["forgejo_check"] = {
@@ -98,26 +124,53 @@ def run_pipeline(
             "authenticated_user": user.get("login") if isinstance(user, dict) else None,
             "reachable": True,
         }
-        emit("destination", "Creating/reusing Forgejo organizations and repositories, then pushing Git refs")
+        emit("destination", "Creating/reusing Forgejo organizations and pushing project repositories")
         destination = migrate_repositories(
             mapping_report, root / "bare", forgejo,
             progress=lambda stage, message: emit(stage, message),
         )
+        project_destinations = destination.pop("project_destinations", {})
         result["stages"]["destination"] = destination
         result["destination_writes_performed"] = bool(
-            destination["organizations_created"] or destination["repositories_created"] or destination["repositories_pushed"]
+            destination["organizations_created"] or destination["repositories_created"]
+            or destination["repositories_pushed"]
         )
-    else:
-        result["stages"]["forgejo"] = {"checked": False}
+
+        emit("snippets", "Creating standalone snippet repositories")
+        result["stages"]["snippets"] = migrate_snippets(
+            mapping_report, root / "bare", forgejo,
+            progress=lambda stage, message: emit(stage, message),
+        )
+        emit("wikis", "Importing available wiki repositories")
+        result["stages"]["wikis"] = migrate_wikis(
+            project_destinations, root / "bare", forgejo,
+            progress=lambda stage, message: emit(stage, message),
+        )
+        emit("lfs", "Verifying and uploading Git LFS objects")
+        result["stages"]["lfs"] = migrate_lfs(
+            project_destinations, mapping_report, root / "bare",
+            root / "auxiliary" / "lfs", forgejo,
+            progress=lambda stage, message: emit(stage, message),
+        )
+        emit("merge_requests", "Converting merge requests to Forgejo pull requests")
+        result["stages"]["merge_requests"] = migrate_merge_requests(
+            mapping_report, project_destinations, forgejo,
+            progress=lambda stage, message: emit(stage, message),
+        )
+        result["destination_writes_performed"] = result["destination_writes_performed"] or bool(
+            result["stages"]["snippets"]["repositories_created"]
+            or result["stages"]["snippets"]["repositories_pushed"]
+            or result["stages"]["merge_requests"]["created"]
+            or result["stages"]["wikis"]["pushed"]
+            or result["stages"]["lfs"]["pushed"]
+        )
 
     report_path = root / "migration-report.json"
     result["report_path"] = str(report_path)
     result["migration_complete"] = False
-    result["limitations"] = [
-        "Forgejo user accounts, snippets, LFS objects, wikis, and merge requests are not yet migrated.",
-        "Only full 001.bundle snapshots are reconstructed; incremental bundle chains are not yet applied.",
-        "The supplied archive listing showed wiki refs but no wiki bundle payloads; actual wiki recovery depends on archive contents.",
-    ]
+    result["limitations"].append(
+        "User accounts and team memberships are mapped for review but not automatically provisioned."
+    )
     report_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    emit("complete", "Repository import stages completed; remaining migration categories are listed in the report")
+    emit("complete", "Pipeline finished; review migration-report.json and all skipped/warning entries")
     return result
