@@ -1,73 +1,83 @@
 # GitLab → Forgejo migrator
 
-Offline-first migration tooling for GitLab backup archives. No running GitLab instance, Omnibus restore, or Docker restore is required. The backup, database dump, and secrets remain on the operator's machine.
+Offline-first tooling for migrating a GitLab backup TAR into Forgejo 15+. It does not require a running GitLab instance, an Omnibus restore, or Docker restore. The backup, SQL dump, and any GitLab secrets remain on the operator's machine; do not upload them.
 
-> **Status: early implementation — not yet a complete migration.** The desktop app and one-shot CLI run archive inspection, manifest validation, local database identity mapping, repository payload extraction, supported full-bundle reconstruction, LFS/uploads archive extraction, Forgejo organization/repository creation or reuse, and Git branch/tag pushes. User accounts, snippets, LFS object transfer, wikis, merge requests, and incremental bundle chains remain out of scope for this implementation. The app clearly reports this and does not claim that migration is complete.
+> **Status: implementation in progress; validate against a disposable Forgejo before production.** The pipeline now supports ordered Gitaly bundle reconstruction, project repositories, standalone snippet repositories, available wiki repositories, Git LFS object transfer, and merge-request-to-pull-request conversion. User accounts and group/team memberships are exported for administrator review, not automatically provisioned. GitLab discussion threads, inline diff notes, approvals, reviewers, CI/CD, artifacts, package/container registries, and runners are not migrated.
+
+## Safety: dry-run is the default
+
+Both the GUI and CLI default to local-only dry-run. The dry-run:
+- Reads the backup and SQL dump locally.
+- Validates manifests, extracts payloads, reconstructs Git repositories, and extracts LFS/uploads archives.
+- Writes local JSON reports and a destination naming plan.
+- Makes **no Forgejo API calls** and performs **no destination writes**.
+
+Do not use the apply mode against your only production Forgejo until the local plan, repository refs, snippet counts, LFS integrity, and destination mapping have been reviewed and you have a verified Forgejo backup. Apply mode is not transactional and has no automatic rollback. It does not force-push or delete remote-only refs, but API object creation and successful pushes are permanent destination changes unless manually reversed.
 
 ## Desktop app
 
-Python 3.11+ and Git 2.30+ are required. Install the desktop and CLI dependencies:
+Requirements: Python 3.11+, Git 2.30+, and Git LFS for LFS transfer.
 
 ```bash
 python -m venv .venv
-# Windows: .venv\Scripts\activate
+# Windows: .venv\\Scripts\\activate
 # macOS/Linux:
 source .venv/bin/activate
 uv pip install -r requirements.txt
 gitlab-migrator-gui
 ```
 
-In the app, select the GitLab backup TAR, choose a working directory, enter the Forgejo URL and an API token, then run the pipeline. The app asks for confirmation before it creates/reuses destination organizations and repositories and pushes branches/tags. The token is read into process memory and an ephemeral askpass helper environment only; it is not written to reports or Git remote URLs. The original backup is not modified.
+Select the local GitLab backup TAR and a fresh working directory. Dry-run is checked by default. Review `migration-report.json`, `manifest-report.json`, `database-mapping.json`, and `user-mapping.json`. Uncheck dry-run only for an explicitly confirmed apply run. The token is held in memory and passed to temporary Git askpass environments; it is not written to reports or remote URLs.
 
-## One-shot CLI
+## CLI
+
+Local-only dry-run (no Forgejo URL or token required):
 
 ```bash
-pip install -e .
-export FORGEJO_URL=https://forgejo.example.com
-export FORGEJO_TOKEN='your-token'
-gitlab-migrator --config migrator.toml run /path/to/gitlab-backup.tar --output ./migration-work
+gitlab-migrator run /path/to/gitlab-backup.tar --output ./migration-work
 ```
 
-The command runs all currently supported stages in order and writes:
-- `manifest-report.json`\n- `database-mapping.json` (selected GitLab identities and manifest matches)
-- `migration-report.json`
-- extracted repository payloads under `payload/`
-- reconstructed bare repositories under `bare/`
-- nested LFS and uploads files under `auxiliary/`
+Apply mode requires an explicit `--apply` and Forgejo configuration:
 
-The global `--config` option goes before the subcommand. Forgejo URL can be set with `FORGEJO_URL` or `[forgejo].url` in TOML. Token environment variable defaults to `FORGEJO_TOKEN`.
+```bash
+export FORGEJO_URL=https://forgejo.example.com
+export FORGEJO_TOKEN='your-token'
+gitlab-migrator --config migrator.toml run /path/to/gitlab-backup.tar --output ./migration-work --apply
+```
 
-## Current pipeline stages and limits
+Never put a token in the config file or commit it. Use a token with the required organization/repository, contents, LFS, and pull-request permissions. The token must be permitted to create organizations if the namespace plan needs them.
 
-1. Inspect the backup TAR and inventory its contents.
-2. Parse Gitaly manifests and validate referenced payload paths.
-3. Parse selected PostgreSQL COPY sections from `db/database.sql.gz` and map projects, namespaces, users, snippets, and merge requests to hashed repository paths.\n4. Extract repository `.bundle` and `.refs` payloads.
-5. Reconstruct full `001.bundle` snapshots as bare Git repositories.
-6. Extract nested `lfs.tar.gz` and `uploads.tar.gz` archives.
-7. Check Forgejo 15.0+ API version and authentication.\n8. Create or reuse Forgejo organizations and repositories, then push Git branches and tags.
+## Implemented stages
 
-Not yet implemented:
-- Forgejo organizations, users, repositories, LFS objects, snippets, and pull requests are not created or pushed.
-- Applying incremental Gitaly bundle chains.
-- Creating Forgejo users, organizations, teams, and repositories, then pushing Git refs.
-- Transferring LFS objects and mapping uploads.
-- Creating standalone snippet repositories and converting merge requests to Forgejo pull requests.
+1. Inspect the backup TAR and parse Gitaly manifests.
+2. Parse selected PostgreSQL COPY tables for namespaces, users, projects, snippets, and merge requests; write a local user mapping for manual provisioning.
+3. Extract repository bundle/ref payloads and apply numbered Gitaly bundles in sequence. Missing sequence numbers, missing prerequisites, and ambiguous multiple chains fail closed.
+4. Extract nested LFS and uploads archives.
+5. In apply mode, create/reuse Forgejo organizations and project repositories, then push branches and tags.
+6. Publish recoverable snippets as standalone repositories and record GitLab provenance in `GITLAB_MIGRATION.md`.
+7. Push wiki repositories when a wiki bundle exists.
+8. Find Git LFS pointers in project refs, hash-verify matching backup objects, stage them in each bare repository's LFS cache, and upload with Git LFS.
+9. Convert merge requests to Forgejo pull requests. Existing imported requests are detected to support resume. GitLab merged requests are created as closed PRs with their original state/timestamps recorded; they are **not** automatically merged on Forgejo.
 
-The supplied GitLab 19.4.0 archive listing showed 70 project `001.bundle` files and 7 snippet `001.bundle` files; it showed 74 project refs, 74 wiki refs, and 7 snippet refs, but no wiki bundle files. This is based on the listing only, not inspection of the archive bytes. Wiki recovery therefore cannot be assumed.
+## Important fidelity limits
 
-## Requirements
+- User accounts are not created. `user-mapping.json` maps GitLab IDs/usernames/emails for an administrator to provision and map. Password hashes and sessions are not portable.
+- Group/subgroup hierarchy is flattened into Forgejo organization/repository naming. Review collisions before apply.
+- Snippets are standalone repositories, not native Forgejo snippets.
+- Wiki import is conditional on wiki bundle availability. The supplied backup listing showed wiki refs but no wiki bundle files; the archive bytes must be checked.
+- LFS import depends on Git LFS being installed and the archive containing the matching SHA-256 objects. Missing or mismatched objects are reported.
+- Merge-request discussions, inline comments, approvals, reviewers, milestones, iterations, and system notes are not fully represented. Original description, source state, author, assignee ID, and timestamps are included in the PR body where available.
+- Uploads are extracted locally but are not attached to Forgejo issues or pull requests.
+- No automated production readiness certification is claimed. Validate destination refs, LFS objects, PRs, permissions, and counts before switching users.
 
-- Python 3.11+
-- Git 2.30+
-- Forgejo 15.0+ with a token permitted to create organizations/repositories and write repository contents
-- CustomTkinter only for the desktop UI
+## Local reports and working files
 
-## Safety
+- `manifest-report.json`: parsed Gitaly manifests and referenced payload presence.
+- `database-mapping.json`: selected GitLab identities and source object mapping; contains personal data.
+- `user-mapping.json`: GitLab users and suggested Forgejo usernames; contains personal data.
+- `migration-report.json`: stage counts, dry-run plan or apply results, skipped items, and limitations.
+- `payload/`, `bare/`, `auxiliary/`: extracted source payloads, reconstructed bare Git repositories, and nested LFS/uploads files.
 
-- Never commit or upload the backup, `gitlab-secrets.json`, `gitlab.rb`, database dump, or Forgejo token.
-- The program does not need GitLab secrets for the current offline extraction stages.
-- Extraction validates archive paths and writes under the selected working directory.
-- Use a fresh working directory. Existing reconstructed repositories are not overwritten.
-- The desktop app asks for confirmation before destination writes. CLI runs create/reuse organizations and repositories and push branches/tags when configured with a valid token.
+Use a new working directory for each backup. Keep reports and extracted data private. Never commit the backup, `gitlab-secrets.json`, `gitlab.rb`, database dump, reports, or API token.
 
-See [docs/FORMAT.md](docs/FORMAT.md) and [docs/MIGRATION_SCOPE.md](docs/MIGRATION_SCOPE.md) for format notes and scope.
+See [docs/FORMAT.md](docs/FORMAT.md) and [docs/MIGRATION_SCOPE.md](docs/MIGRATION_SCOPE.md).
