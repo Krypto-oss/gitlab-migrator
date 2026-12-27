@@ -40,7 +40,7 @@ class MigratorApp(ctk.CTk):
             row=0, column=0, padx=24, pady=(22, 4), sticky="w")
         ctk.CTkLabel(
             self,
-            text="One workflow: extract, map, create Forgejo repositories, and push Git refs",
+            text="Inspect and plan locally; apply supported imports only after review",
             text_color=("gray35", "gray70"),
         ).grid(row=1, column=0, padx=26, pady=(0, 16), sticky="w")
 
@@ -83,7 +83,7 @@ class MigratorApp(ctk.CTk):
         controls.grid(row=4, column=0, padx=22, pady=8, sticky="ew")
         controls.grid_columnconfigure(0, weight=1)
         self.run_button = ctk.CTkButton(
-            controls, text="Run migration: extract, create & push",
+            controls, text="Run local plan / apply migration",
             height=42, font=ctk.CTkFont(size=15, weight="bold"),
             command=self._start,
         )
@@ -186,7 +186,10 @@ class MigratorApp(ctk.CTk):
                     self._log(payload)
                 elif kind == "done":
                     self._log(f"Pipeline finished. Report: {payload['report_path']}")
-                    self._log("Repository creation and Git ref push stages completed. Check the report for skipped items and remaining migration categories.")
+                    if payload.get("mode") == "dry-run":
+                        self._log("Local-only dry run completed. No Forgejo API calls or destination writes were performed.")
+                    else:
+                        self._log("Apply stages finished. Review every skipped item and remaining limitation before cutover.")
                     self.progress.stop()
                     self.run_button.configure(state="normal")
                     if payload.get("mode") == "dry-run":
