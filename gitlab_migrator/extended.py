@@ -1,0 +1,248 @@
+"""Extended Forgejo migration stages: snippets, LFS, wikis, and merge requests.
+
+The stages are deliberately conservative: they never delete destination data,
+never force-push, and preserve source-state metadata when Forgejo cannot
+represent GitLab's exact state.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import urllib.parse
+from pathlib import Path
+
+from .forgejo import ForgejoAPIError, _forgejo_slug
+
+
+def _safe_repo_path(root: Path, storage: str, repository_path: str) -> Path | None:
+    candidate = (root / storage / repository_path).resolve()
+    if root.resolve() not in candidate.parents:
+        return None
+    if candidate.is_dir() and (candidate / "HEAD").is_file():
+        return candidate
+    matches = [p for p in root.glob(f"*/{repository_path}") if p.is_dir() and (p / "HEAD").is_file()]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _ensure_api_file(client, owner: str, repo: str, path: str, content: str, message: str) -> str:
+    encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
+    endpoint = f"/repos/{client._quote(owner)}/{client._quote(repo)}/contents/{urllib.parse.quote(path, safe='/')}"
+    try:
+        result = client.request(endpoint, "GET")
+        if result:
+            return "already_exists"
+    except ForgejoAPIError as exc:
+        if exc.status != 404:
+            raise
+    client.request(endpoint, "PUT", {"message": message, "content": encoded})
+    return "created"
+
+
+def migrate_snippets(mapping: dict, bare_root: str | Path, client, progress=None) -> dict:
+    """Publish each recoverable GitLab snippet as its own Forgejo repository."""
+    root = Path(bare_root).resolve()
+    version, user = client.check()
+    if not isinstance(user, dict) or not user.get("login"):
+        raise ForgejoAPIError("Forgejo token must identify the current user")
+    owner = str(user["login"])
+    created, reused, pushed, skipped = [], [], [], []
+    for index, snippet in enumerate(mapping.get("snippets", []), 1):
+        matches = snippet.get("manifest_matches") or []
+        storage = str(matches[0].get("storage") or "default") if matches else "default"
+        repo_path = str(snippet.get("repository_path") or "")
+        local = _safe_repo_path(root, storage, repo_path)
+        if local is None:
+            skipped.append({"snippet_id": snippet.get("id"), "reason": "snippet repository not reconstructed"})
+            continue
+        name = _forgejo_slug(f"gitlab-snippet-{snippet.get('id')}")
+        data, was_created = client.ensure_repository(
+            owner, name, str(snippet.get("description") or snippet.get("title") or ""),
+            private=str(snippet.get("visibility_level") or "0") != "20",
+        )
+        full_name = str(data.get("full_name") or f"{owner}/{name}")
+        (created if was_created else reused).append(full_name)
+        clone_url = data.get("clone_url") or (
+            client.config.url.rstrip("/") + "/" + urllib.parse.quote(owner, safe="") +
+            "/" + urllib.parse.quote(name, safe="")
+        )
+        client.push_repository(local, str(clone_url), owner)
+        pushed.append(full_name)
+        metadata = (
+            f"# {snippet.get('title') or name}\n\n"
+            f"{snippet.get('description') or ''}\n\n"
+            f"- GitLab snippet ID: {snippet.get('id')}\n"
+            f"- Original filename: {snippet.get('file_name') or 'unknown'}\n"
+            f"- Original author username: {(snippet.get('author') or {}).get('username') or 'unknown'}\n"
+            f"- Original visibility level: {snippet.get('visibility_level')}\n"
+        )
+        try:
+            _ensure_api_file(client, owner, name, "GITLAB_MIGRATION.md", metadata,
+                             "Record GitLab snippet provenance")
+        except ForgejoAPIError as exc:
+            skipped.append({"snippet_id": snippet.get("id"), "reason": f"metadata file not written: {exc}"})
+        if progress:
+            progress("snippets", f"Published snippet {index}/{len(mapping.get('snippets', []))}: {full_name}")
+    return {"repositories_created": created, "repositories_reused": reused,
+            "repositories_pushed": pushed, "snippets_skipped": skipped,
+            "note": "Snippets are standalone repositories; original GitLab snippet IDs and metadata are recorded."}
+
+
+def _lfs_oid_files(root: Path) -> dict[str, Path]:
+    """Index backup files whose basename is a SHA-256 LFS object ID."""
+    found: dict[str, Path] = {}
+    if not root.exists():
+        return found
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        name = path.name.lower()
+        if len(name) == 64 and all(ch in "0123456789abcdef" for ch in name):
+            found.setdefault(name, path)
+    return found
+
+
+def migrate_lfs(project_destinations: dict, mapping: dict, bare_root: str | Path,
+                lfs_root: str | Path, client, progress=None) -> dict:
+    """Stage LFS objects in each local bare repo and upload via Git LFS.
+
+    Objects are associated to projects by SHA-256 IDs referenced in the
+    repository's Git LFS pointers. A source object is hash-verified before use.
+    """
+    root, source = Path(bare_root).resolve(), Path(lfs_root).resolve()
+    index = _lfs_oid_files(source)
+    pushed, missing, unavailable = [], [], []
+    for project_id, destination in project_destinations.items():
+        repo_path = str(destination.get("repository_path") or "")
+        storage = str(destination.get("storage") or "default")
+        local = _safe_repo_path(root, storage, repo_path)
+        if local is None:
+            unavailable.append({"project_id": project_id, "reason": "local Git repository unavailable"})
+            continue
+        try:
+            refs = subprocess.run(["git", "lfs", "ls-files", "--all", "--long"],
+                                  cwd=local, capture_output=True, text=True, check=False)
+        except FileNotFoundError:
+            return {"pushed": pushed, "missing": missing, "unavailable": unavailable,
+                    "error": "Git LFS executable is not installed; install Git LFS before migration."}
+        if refs.returncode:
+            unavailable.append({"project_id": project_id, "reason": "git lfs ls-files failed: " + refs.stderr.strip()})
+            continue
+        oids = set()
+        for line in refs.stdout.splitlines():
+            fields = line.split()
+            if fields and len(fields[0]) == 64 and all(ch in "0123456789abcdefABCDEF" for ch in fields[0]):
+                oids.add(fields[0].lower())
+        if not oids:
+            continue
+        cache = local / "lfs" / "objects"
+        for oid in sorted(oids):
+            source_file = index.get(oid)
+            if source_file is None:
+                missing.append({"project_id": project_id, "oid": oid})
+                continue
+            digest = hashlib.sha256()
+            with source_file.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != oid:
+                missing.append({"project_id": project_id, "oid": oid, "reason": "SHA-256 mismatch"})
+                continue
+            target = cache / oid[:2] / oid[2:4] / oid
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.exists():
+                shutil.copy2(source_file, target)
+        clone_url = destination.get("clone_url")
+        if not clone_url:
+            continue
+        try:
+            client.push_lfs(local, str(clone_url), str(destination.get("username") or ""))
+            pushed.append({"project_id": project_id, "objects": len(oids)})
+        except Exception as exc:
+            unavailable.append({"project_id": project_id, "reason": str(exc)})
+        if progress:
+            progress("lfs", f"Uploaded LFS objects for project {project_id}")
+    return {"pushed": pushed, "missing": missing, "unavailable": unavailable,
+            "source_objects_indexed": len(index),
+            "note": "LFS object IDs and payload hashes are checked before upload."}
+
+
+def migrate_wikis(project_destinations: dict, bare_root: str | Path, client, progress=None) -> dict:
+    """Push reconstructed wiki bare repositories to Forgejo's .wiki.git endpoint."""
+    root = Path(bare_root).resolve()
+    pushed, skipped = [], []
+    for project_id, destination in project_destinations.items():
+        wiki_path = str(destination.get("wiki_repository_path") or "")
+        if not wiki_path:
+            continue
+        local = _safe_repo_path(root, str(destination.get("storage") or "default"), wiki_path)
+        if local is None:
+            skipped.append({"project_id": project_id, "reason": "wiki bundle/repository not present"})
+            continue
+        owner, repo = destination["owner"], destination["repo"]
+        url = destination.get("clone_url") or (
+            client.config.url.rstrip("/") + "/" + urllib.parse.quote(owner, safe="") +
+            "/" + urllib.parse.quote(repo, safe="")
+        )
+        wiki_url = str(url).removesuffix(".git") + ".wiki.git"
+        try:
+            client.push_repository(local, wiki_url, str(destination["username"]))
+            pushed.append({"project_id": project_id, "repository": f"{owner}/{repo}.wiki"})
+        except Exception as exc:
+            skipped.append({"project_id": project_id, "reason": str(exc)})
+        if progress:
+            progress("wikis", f"Processed wiki for project {project_id}")
+    return {"pushed": pushed, "skipped": skipped}
+
+
+def migrate_merge_requests(mapping: dict, project_destinations: dict, client, progress=None) -> dict:
+    """Convert GitLab merge requests to Forgejo pull requests without auto-merging."""
+    created, skipped, closed = [], [], []
+    for index, mr in enumerate(mapping.get("merge_requests", []), 1):
+        project_id = str(mr.get("project_id"))
+        destination = project_destinations.get(project_id) or project_destinations.get(mr.get("project_id"))
+        if not destination:
+            skipped.append({"merge_request_id": mr.get("id"), "reason": "project repository was not imported"})
+            continue
+        owner, repo = destination["owner"], destination["repo"]
+        head, base = mr.get("source_branch"), mr.get("target_branch")
+        if not head or not base:
+            skipped.append({"merge_request_id": mr.get("id"), "reason": "source or target branch missing"})
+            continue
+        title = str(mr.get("title") or f"GitLab merge request !{mr.get('iid')}")
+        original_state = str(mr.get("state") or "unknown").lower()
+        body = (
+            f"{mr.get('description') or ''}\n\n---\n"
+            f"Imported from GitLab merge request !{mr.get('iid')} (ID {mr.get('id')}).\n"
+            f"Original state: **{original_state}**\n"
+            f"Original author username: {(mr.get('author') or {}).get('username') or 'unknown'}\n"
+            f"Original assignee ID: {mr.get('assignee_id') or 'none'}\n"
+            f"Original created at: {mr.get('created_at') or 'unknown'}\n"
+            f"Original updated at: {mr.get('updated_at') or 'unknown'}\n"
+            f"Original merged at: {mr.get('merged_at') or 'unknown'}\n"
+            f"Original closed at: {mr.get('closed_at') or 'unknown'}\n"
+        )
+        payload = {"title": title, "head": head, "base": base, "body": body}
+        try:
+            pr = client.request(
+                f"/repos/{client._quote(owner)}/{client._quote(repo)}/pulls", "POST", payload
+            )
+            number = pr.get("number") if isinstance(pr, dict) else None
+            if original_state in {"closed", "merged"} and number:
+                client.request(
+                    f"/repos/{client._quote(owner)}/{client._quote(repo)}/pulls/{number}",
+                    "PATCH", {"state": "closed"},
+                )
+                closed.append({"merge_request_id": mr.get("id"), "pull_request": number,
+                               "source_state": original_state})
+            created.append({"merge_request_id": mr.get("id"), "pull_request": number,
+                            "repository": f"{owner}/{repo}", "source_state": original_state})
+        except ForgejoAPIError as exc:
+            skipped.append({"merge_request_id": mr.get("id"), "reason": str(exc)})
+        if progress:
+            progress("merge_requests", f"Processed merge request {index}/{len(mapping.get('merge_requests', []))}")
+    return {"created": created, "closed": closed, "skipped": skipped,
+            "note": "Merged GitLab requests are imported as closed PRs with their original merged state recorded; they are not re-merged on Forgejo."}
