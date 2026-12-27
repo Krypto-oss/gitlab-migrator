@@ -47,6 +47,9 @@ class ArchiveTests(unittest.TestCase):
             output = Path(tmp) / "aux"
             nested_data = io.BytesIO()
             with tarfile.open(fileobj=nested_data, mode="w:gz") as nested:
+                directory = tarfile.TarInfo("objects/aa/")
+                directory.type = tarfile.DIRTYPE
+                nested.addfile(directory)
                 data = b"object-data"
                 info = tarfile.TarInfo("objects/aa/object")
                 info.size = len(data)
