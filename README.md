@@ -44,7 +44,7 @@ The global `--config` option goes before the subcommand. Forgejo URL can be set 
 3. Parse selected PostgreSQL COPY sections from `db/database.sql.gz` and map projects, namespaces, users, snippets, and merge requests to hashed repository paths.\n4. Extract repository `.bundle` and `.refs` payloads.
 5. Reconstruct full `001.bundle` snapshots as bare Git repositories.
 6. Extract nested `lfs.tar.gz` and `uploads.tar.gz` archives.
-7. Check Forgejo 15.0+ API version and authentication.
+7. Check Forgejo 15.0+ API version and authentication.\n8. Create or reuse Forgejo organizations and repositories, then push Git branches and tags.
 
 Not yet implemented:
 - Forgejo organizations, users, repositories, LFS objects, snippets, and pull requests are not created or pushed.
@@ -59,7 +59,7 @@ The supplied GitLab 19.4.0 archive listing showed 70 project `001.bundle` files 
 
 - Python 3.11+
 - Git 2.30+
-- Forgejo 15.0+ for the connectivity check and future destination operations
+- Forgejo 15.0+ with a token permitted to create organizations/repositories and write repository contents
 - CustomTkinter only for the desktop UI
 
 ## Safety
@@ -68,6 +68,6 @@ The supplied GitLab 19.4.0 archive listing showed 70 project `001.bundle` files 
 - The program does not need GitLab secrets for the current offline extraction stages.
 - Extraction validates archive paths and writes under the selected working directory.
 - Use a fresh working directory. Existing reconstructed repositories are not overwritten.
-- The pipeline creates/reuses destination organizations and repositories and pushes branches/tags after explicit confirmation in the GUI. CLI runs perform these destination writes when configured with a valid token.
+- The desktop app asks for confirmation before destination writes. CLI runs create/reuse organizations and repositories and push branches/tags when configured with a valid token.
 
 See [docs/FORMAT.md](docs/FORMAT.md) and [docs/MIGRATION_SCOPE.md](docs/MIGRATION_SCOPE.md) for format notes and scope.
