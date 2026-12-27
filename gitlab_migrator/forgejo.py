@@ -63,6 +63,19 @@ class ForgejoClient:
     def _quote(value: str) -> str:
         return urllib.parse.quote(value, safe="")
 
+    def local_clone_url(self, clone_url: str | None, owner: str, repository: str) -> str:
+        """Route Git pushes through the configured direct Forgejo origin, not ROOT_URL/proxy."""
+        base = urllib.parse.urlsplit(self.config.url)
+        if clone_url:
+            remote = urllib.parse.urlsplit(str(clone_url))
+            path = remote.path
+        else:
+            path = "/" + urllib.parse.quote(owner, safe="") + "/" + urllib.parse.quote(repository, safe="") + ".git"
+        prefix = base.path.rstrip("/")
+        if prefix and not (path == prefix or path.startswith(prefix + "/")):
+            path = prefix + path
+        return urllib.parse.urlunsplit((base.scheme, base.netloc, path, "", ""))
+
     def get_user(self, username: str):
         try:
             return self.request(f"/users/{self._quote(username)}")
@@ -500,10 +513,7 @@ def migrate_repositories(
         else:
             reused_repos.append(full_name)
 
-        clone_url = repo_data.get("clone_url") or (
-            client.config.url.rstrip("/") + "/" + urllib.parse.quote(owner, safe="") +
-            "/" + urllib.parse.quote(repo_name, safe="")
-        )
+        clone_url = client.local_clone_url(repo_data.get("clone_url"), owner, repo_name)
         if progress:
             progress("push", f"Pushing {index}/{len(mapping.get('projects', []))}: {full_name}")
         client.push_repository(local_repo, str(clone_url), login)
