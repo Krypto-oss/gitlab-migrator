@@ -44,6 +44,8 @@ def build_parser() -> argparse.ArgumentParser:
     pipeline = sub.add_parser("run", help="Run offline extraction, database mapping, and Forgejo repository import stages")
     pipeline.add_argument("archive")
     pipeline.add_argument("--output", required=True, help="Working directory")
+    pipeline.add_argument("--apply", action="store_true",
+                          help="Perform Forgejo writes; without this flag run local-only dry-run")
     return parser
 
 
@@ -60,7 +62,7 @@ def main() -> int:
                 "payload_files_extracted": len(files),
                 "bare_repositories_created": len(repos),
                 "repositories": [str(path) for path in repos],
-                "note": "Only full 001 bundle snapshots are reconstructed; incremental chains are skipped.",
+                "note": "Numbered Gitaly bundle chains are reconstructed in sequence.",
             }
         elif args.command == "extract-auxiliary":
             extracted = extract_auxiliary_archives(args.archive, args.output)
@@ -82,7 +84,8 @@ def main() -> int:
             output = {"forgejo_version": version, "authenticated_user": user}
         elif args.command == "run":
             config = load_config(args.config)
-            output = run_pipeline(args.archive, args.output, ForgejoClient(config.forgejo))
+            client = ForgejoClient(config.forgejo) if args.apply else None
+            output = run_pipeline(args.archive, args.output, client, dry_run=not args.apply)
         else:
             raise ValueError(f"Unsupported command: {args.command}")
         print(json.dumps(output, indent=2))
