@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from gitlab_migrator.extended import build_migration_plan, migrate_merge_requests
+from gitlab_migrator.extended import build_migration_plan, migrate_merge_requests, validate_destination_names
 from gitlab_migrator.forgejo import ForgejoAPIError
 
 
@@ -42,6 +42,18 @@ class ExtendedMigrationTests(unittest.TestCase):
         self.assertEqual(result["closed"][0]["source_state"], "merged")
         self.assertEqual(client.request.call_count, 2)
         self.assertEqual(client.request.call_args.args[1], "PATCH")
+
+    def test_destination_name_collision_is_rejected(self):
+        mapping = {
+            "namespaces": [],
+            "projects": [
+                {"id": 1, "path": "same", "namespace_id": None},
+                {"id": 2, "path": "same", "namespace_id": None},
+            ],
+            "snippets": [],
+        }
+        with self.assertRaisesRegex(ValueError, "destination collision"):
+            validate_destination_names(mapping)
 
     def test_merge_request_without_imported_project_is_skipped(self):
         result = migrate_merge_requests(
