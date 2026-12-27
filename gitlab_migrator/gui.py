@@ -71,13 +71,6 @@ class MigratorApp(ctk.CTk):
             values=["Full pipeline", "Push existing artifacts only"],
         )
         self.mode_menu.grid(row=5, column=1, padx=8, pady=9, sticky="w")
-        ctk.CTkLabel(form, text="Operation").grid(row=5, column=0, padx=12, pady=9, sticky="w")
-        self.mode_var = tk.StringVar(value="Full pipeline")
-        self.mode_menu = ctk.CTkOptionMenu(
-            form, variable=self.mode_var,
-            values=["Full pipeline", "Push existing artifacts only"],
-        )
-        self.mode_menu.grid(row=5, column=1, padx=8, pady=9, sticky="w")
 
         self.disclaimer = ctk.CTkTextbox(self, height=105, wrap="word")
         self.disclaimer.grid(row=3, column=0, padx=22, pady=(12, 6), sticky="ew")
@@ -233,7 +226,7 @@ class MigratorApp(ctk.CTk):
                         pushed = len(destination.get("repositories_pushed", []))
                         messagebox.showinfo(
                             "Push-only run finished",
-                            f"Push-only run finished. Pushed {pushed} project repositories. Review push-only-report.json and skipped items.\\n\\n"
+                            f"Push-only run finished. Pushed {pushed} project repositories. Review push-only-report.json and skipped items.\n\n"
                             f"Report: {payload['report_path']}",
                         )
                     elif payload.get("mode") == "dry-run":
