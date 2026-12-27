@@ -7,3 +7,13 @@ venv/
 work/
 .pytest_cache/
 .coverage
+
+migration-work/
+*.gitlab_backup.tar
+manifest-report.json
+database-mapping.json
+user-mapping.json
+migration-report.json
+payload/
+bare/
+auxiliary/
