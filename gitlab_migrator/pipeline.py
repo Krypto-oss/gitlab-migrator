@@ -11,6 +11,7 @@ from typing import Callable
 
 from .archive import extract_auxiliary_archives, extract_repository_payloads, inspect_archive
 from .forgejo import ForgejoClient
+from .db_mapping import map_database_to_manifests, write_database_mapping
 from .gitaly import reconstruct
 from .manifests import inspect_manifests, write_manifest_report
 
@@ -41,7 +42,6 @@ def run_pipeline(
         "destination_writes_performed": False,
         "migration_complete": False,
         "limitations": [
-            "GitLab database parsing and project/group/user identity mapping are not implemented.",
             "Forgejo organizations, users, repositories, LFS objects, snippets, and pull requests are not created or pushed.",
             "Only full 001.bundle snapshots are reconstructed; incremental bundle chains are not yet applied.",
             "The supplied archive listing showed wiki refs but no wiki bundle payloads; actual wiki recovery depends on archive contents.",
@@ -59,6 +59,17 @@ def run_pipeline(
         for key in ("manifest_count", "invalid_manifest_count", "step_count",
                     "bundle_paths_present", "bundle_paths_missing",
                     "ref_paths_present", "ref_paths_missing")
+    }
+
+    emit("database", "Mapping GitLab database records to repository manifests")
+    mapping_report = map_database_to_manifests(source, manifest_report)
+    write_database_mapping(mapping_report, str(root / "database-mapping.json"))
+    result["stages"]["database_mapping"] = {
+        key: mapping_report[key] for key in (
+            "namespace_count", "user_count", "project_count", "snippet_count",
+            "merge_request_count", "projects_with_repository_manifest",
+            "projects_without_repository_manifest", "snippets_with_repository_manifest",
+            "snippets_without_repository_manifest")
     }
 
     emit("repositories", "Extracting repository bundles and refs")
