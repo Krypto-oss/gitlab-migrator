@@ -11,11 +11,39 @@ from .extended import (
     build_migration_plan, migrate_lfs, migrate_merge_requests,
     migrate_snippets, migrate_wikis, validate_destination_names, validate_lfs_preflight,
 )
-from .forgejo import ForgejoClient, migrate_repositories
+from .forgejo import ForgejoClient, migrate_repositories, provision_users
 from .gitaly import reconstruct
 from .manifests import inspect_manifests, write_manifest_report
 
 Progress = Callable[[str, str], None]
+def _load_user_mapping(root: Path, users: list[dict]) -> list[dict]:
+    """Create or enrich the editable mapping without overwriting operator choices."""
+    path = root / "user-mapping.json"
+    existing = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    if not isinstance(existing, list):
+        raise ValueError("user-mapping.json must contain a JSON array")
+    by_id = {str(item.get("gitlab_user_id")): item for item in existing}
+    result = []
+    for user in users:
+        ident = user.get("id")
+        item = by_id.pop(str(ident), {})
+        username = str(user.get("username") or "")
+        item.setdefault("gitlab_user_id", ident)
+        item.setdefault("gitlab_username", username)
+        item.setdefault("email", user.get("email"))
+        item.setdefault("full_name", user.get("name") or username)
+        item.setdefault("suggested_forgejo_username", username)
+        item.setdefault("forgejo_username", item.get("suggested_forgejo_username") or username)
+        active = str(user.get("state") or "").lower() == "active"
+        bot = str(user.get("bot") or "").lower() in {"t", "true", "1"}
+        item.setdefault("create_user", bool(active and not bot and user.get("email")))
+        item.setdefault("provisioning_status", "pending")
+        result.append(item)
+    result.extend(by_id.values())
+    path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
 
 
 def run_pipeline(
@@ -44,7 +72,7 @@ def run_pipeline(
         "migration_complete": False,
         "mode": "dry-run" if dry_run else "apply",
         "limitations": [
-            "Forgejo user accounts, teams, and group membership are not provisioned; user identity mapping requires administrator review.",
+            "GitLab group membership/team permissions are not migrated; organization membership must be assigned separately.",
             "Only repository data present in the backup can be restored; the supplied archive listing showed no wiki bundle payloads.",
             "GitLab merged merge requests are imported as closed pull requests with original state recorded, not auto-merged.",
             "GitLab CI/CD, artifacts, packages, runners, and registry data are out of scope.",
@@ -74,15 +102,7 @@ def run_pipeline(
             "projects_without_repository_manifest", "snippets_with_repository_manifest",
             "snippets_without_repository_manifest")
     }
-    user_mapping = [
-        {"gitlab_user_id": user.get("id"), "gitlab_username": user.get("username"),
-         "email": user.get("email"), "suggested_forgejo_username": user.get("username"),
-         "provisioning_status": "administrator_review_required"}
-        for user in mapping_report.get("users", [])
-    ]
-    (root / "user-mapping.json").write_text(
-        json.dumps(user_mapping, indent=2) + "\n", encoding="utf-8"
-    )
+    user_mapping = _load_user_mapping(root, mapping_report.get("users", []))
 
     emit("repositories", "Extracting repository bundles and refs")
     payloads = extract_repository_payloads(source, root / "payload")
@@ -118,21 +138,29 @@ def run_pipeline(
         if forgejo is None:
             raise ValueError("Forgejo client is required when dry_run=False")
         emit("preflight", "Checking destination naming and Git LFS integrity before destination writes")
-        result["stages"]["destination_name_preflight"] = validate_destination_names(mapping_report)
+        result["stages"]["destination_name_preflight"] = validate_destination_names(mapping_report, user_mapping)
         result["stages"]["lfs_preflight"] = validate_lfs_preflight(
             mapping_report, root / "bare", root / "auxiliary" / "lfs"
         )
-        emit("forgejo", "Checking Forgejo version and authentication")
+        emit("forgejo", "Checking Forgejo version and administrator authentication")
         version, user = forgejo.check()
         result["stages"]["forgejo_check"] = {
             "version": version,
             "authenticated_user": user.get("login") if isinstance(user, dict) else None,
             "reachable": True,
         }
-        emit("destination", "Creating/reusing Forgejo organizations and pushing project repositories")
+        emit("users", "Creating/reusing mapped Forgejo user accounts")
+        result["stages"]["users"] = provision_users(
+            user_mapping, forgejo, root / "user-credentials.json",
+            progress=lambda stage, message: emit(stage, message),
+        )
+        result["destination_writes_performed"] = bool(result["stages"]["users"]["users_created"])
+
+        emit("destination", "Creating/reusing Forgejo organizations and user-owned project repositories")
         destination = migrate_repositories(
             mapping_report, root / "bare", forgejo,
             progress=lambda stage, message: emit(stage, message),
+            user_mapping=user_mapping,
         )
         project_destinations = destination.pop("project_destinations", {})
         result["stages"]["destination"] = destination
@@ -174,7 +202,7 @@ def run_pipeline(
     result["report_path"] = str(report_path)
     result["migration_complete"] = False
     result["limitations"].append(
-        "User accounts and team memberships are mapped for review but not automatically provisioned."
+        "GitLab group membership/team permissions, MR discussions, and upload attachment associations are not fully migrated."
     )
     report_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     emit("complete", "Pipeline finished; review migration-report.json and all skipped/warning entries")
