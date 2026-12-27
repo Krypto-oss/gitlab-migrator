@@ -47,13 +47,13 @@ class ExtendedMigrationTests(unittest.TestCase):
         mapping = {
             "namespaces": [],
             "projects": [
-                {"id": 1, "path": "same", "namespace_id": None},
-                {"id": 2, "path": "same", "namespace_id": None},
+                {"id": 1, "path": "same", "namespace_id": None, "creator_id": 10},
+                {"id": 2, "path": "same", "namespace_id": None, "creator_id": 10},
             ],
             "snippets": [],
         }
         with self.assertRaisesRegex(ValueError, "destination collision"):
-            validate_destination_names(mapping)
+            validate_destination_names(mapping, [{"gitlab_user_id": 10, "forgejo_username": "alice"}])
 
     def test_merge_request_without_imported_project_is_skipped(self):
         result = migrate_merge_requests(
