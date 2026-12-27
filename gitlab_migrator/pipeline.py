@@ -128,7 +128,7 @@ def run_pipeline(
 
     if dry_run:
         result["stages"]["plan"] = build_migration_plan(
-            mapping_report, root / "bare", root / "auxiliary"
+            mapping_report, root / "bare", root / "auxiliary", user_mapping
         )
         result["stages"]["destination"] = {
             "applied": False,
