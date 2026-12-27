@@ -2,7 +2,7 @@
 
 Offline-first tooling for migrating a GitLab backup TAR into Forgejo 15+. It does not require a running GitLab instance, an Omnibus restore, or Docker restore. The backup, SQL dump, and any GitLab secrets remain on the operator's machine; do not upload them.
 
-> **Status: implementation in progress; validate against a disposable Forgejo before production.** The pipeline now supports ordered Gitaly bundle reconstruction, project repositories, standalone snippet repositories, available wiki repositories, Git LFS object transfer, and merge-request-to-pull-request conversion. User accounts and group/team memberships are exported for administrator review, not automatically provisioned. GitLab discussion threads, inline diff notes, approvals, reviewers, CI/CD, artifacts, package/container registries, and runners are not migrated.
+> **Status: implementation in progress; validate against a disposable Forgejo before production.** The pipeline supports ordered Gitaly bundle reconstruction, project repositories, standalone snippet repositories, available wiki repositories, Git LFS object transfer, and merge-request-to-pull-request conversion. Apply mode can create mapped Forgejo user accounts and place user-owned repositories under those accounts. Group/team membership, MR discussions/reviews, uploads-to-record associations, CI/CD, artifacts, package/container registries, and runners are not fully migrated.
 
 ## Safety: dry-run is the default
 
@@ -40,20 +40,20 @@ gitlab-migrator run /path/to/gitlab-backup.tar --output ./migration-work
 Apply mode requires an explicit `--apply` and Forgejo configuration:
 
 ```bash
-export FORGEJO_URL=https://forgejo.example.com
+export FORGEJO_URL=http://127.0.0.1:3000
 export FORGEJO_TOKEN='your-token'
 gitlab-migrator --config migrator.toml run /path/to/gitlab-backup.tar --output ./migration-work --apply
 ```
 
-Never put a token in the config file or commit it. Use a token with the required organization/repository, contents, LFS, and pull-request permissions. The token must be permitted to create organizations if the namespace plan needs them.
+Never put a token in the config file or commit it. Use a token with the required organization/repository, contents, LFS, and pull-request permissions. The token must have administrator access for user provisioning and admin-owned user repository creation, plus the required organization/repository, contents, LFS, and pull-request permissions. If Anubis blocks the public domain, set `FORGEJO_URL` to the direct local Forgejo URL (for example `http://127.0.0.1:3000`) only when the migrator runs on the Forgejo host. If it runs elsewhere, use a private network URL or SSH tunnel instead.
 
 ## Implemented stages
 
 1. Inspect the backup TAR and parse Gitaly manifests.
-2. Parse selected PostgreSQL COPY tables for namespaces, users, projects, snippets, and merge requests; write a local user mapping for manual provisioning.
+2. Parse selected PostgreSQL COPY tables for namespaces, users, projects, snippets, and merge requests; create or refresh an editable local user mapping without overwriting operator changes.
 3. Extract repository bundle/ref payloads and apply numbered Gitaly bundles in sequence. Missing sequence numbers, missing prerequisites, and ambiguous multiple chains fail closed.
 4. Extract nested LFS and uploads archives.
-5. In apply mode, create/reuse Forgejo organizations and project repositories, then push branches and tags.
+5. In apply mode, create/reuse mapped Forgejo users, create/reuse Forgejo organizations, create user-owned/group-owned project repositories under their mapped owners, then push branches and tags.
 6. Publish recoverable snippets as standalone repositories and record GitLab provenance in `GITLAB_MIGRATION.md`.
 7. Push wiki repositories when a wiki bundle exists.
 8. Find Git LFS pointers in project refs, hash-verify matching backup objects, stage them in each bare repository's LFS cache, and upload with Git LFS.
@@ -61,7 +61,7 @@ Never put a token in the config file or commit it. Use a token with the required
 
 ## Important fidelity limits
 
-- User accounts are not created. `user-mapping.json` maps GitLab IDs/usernames/emails for an administrator to provision and map. Password hashes and sessions are not portable.
+- User accounts are created for mapped active non-bot users by default when an email is present; edit `user-mapping.json` before apply to change `forgejo_username` or set `create_user` to false. Password hashes and sessions are not portable. Newly created accounts receive random initial passwords saved in the local `user-credentials.json` file (owner-only permissions where supported) and are marked to change password at first login. Distribute credentials securely; this file is not included in migration reports and is ignored by Git.
 - Group/subgroup hierarchy is flattened into Forgejo organization/repository naming. Review collisions before apply.
 - Snippets are standalone repositories, not native Forgejo snippets.
 - Wiki import is conditional on wiki bundle availability. The supplied backup listing showed wiki refs but no wiki bundle files; the archive bytes must be checked.
@@ -74,7 +74,7 @@ Never put a token in the config file or commit it. Use a token with the required
 
 - `manifest-report.json`: parsed Gitaly manifests and referenced payload presence.
 - `database-mapping.json`: selected GitLab identities and source object mapping; contains personal data.
-- `user-mapping.json`: GitLab users and suggested Forgejo usernames; contains personal data.
+- `user-mapping.json`: editable GitLab ID → Forgejo username mapping and per-user creation choices; contains personal data.\n- `user-credentials.json`: generated initial passwords for newly created users; highly sensitive, owner-only permissions where supported. Securely distribute passwords and delete this file when no longer needed.
 - `migration-report.json`: stage counts, dry-run plan or apply results, skipped items, and limitations.
 - `payload/`, `bare/`, `auxiliary/`: extracted source payloads, reconstructed bare Git repositories, and nested LFS/uploads files.
 
