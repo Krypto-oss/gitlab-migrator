@@ -268,9 +268,22 @@ def migrate_merge_requests(mapping: dict, project_destinations: dict, client, pr
         )
         payload = {"title": title, "head": head, "base": base, "body": body}
         try:
-            pr = client.request(
-                f"/repos/{client._quote(owner)}/{client._quote(repo)}/pulls", "POST", payload
-            )
+            endpoint = f"/repos/{client._quote(owner)}/{client._quote(repo)}/pulls"
+            marker = f"Imported from GitLab merge request !{mr.get('iid')} (ID {mr.get('id')})."
+            existing = None
+            page = 1
+            while True:
+                batch = client.request(endpoint + f"?state=all&limit=50&page={page}") or []
+                if not batch:
+                    break
+                existing = next((item for item in batch
+                                 if marker in str(item.get("body") or "")), None)
+                if existing:
+                    break
+                if len(batch) < 50:
+                    break
+                page += 1
+            pr = existing or client.request(endpoint, "POST", payload)
             number = pr.get("number") if isinstance(pr, dict) else None
             if original_state in {"closed", "merged"} and number:
                 client.request(
@@ -280,7 +293,8 @@ def migrate_merge_requests(mapping: dict, project_destinations: dict, client, pr
                 closed.append({"merge_request_id": mr.get("id"), "pull_request": number,
                                "source_state": original_state})
             created.append({"merge_request_id": mr.get("id"), "pull_request": number,
-                            "repository": f"{owner}/{repo}", "source_state": original_state})
+                            "repository": f"{owner}/{repo}", "source_state": original_state,
+                            "already_existed": bool(existing)})
         except ForgejoAPIError as exc:
             skipped.append({"merge_request_id": mr.get("id"), "reason": str(exc)})
         if progress:
