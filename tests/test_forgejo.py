@@ -43,6 +43,8 @@ class ForgejoDestinationTests(unittest.TestCase):
             repo_path = "@hashed/aa/bb/" + "a" * 64 + ".git"
             (bare / "default" / repo_path).mkdir(parents=True)
             client = ForgejoClient.__new__(ForgejoClient)
+            from gitlab_migrator.config import ForgejoConfig
+            client.config = ForgejoConfig(url="http://127.0.0.1:3000")
             client.check = Mock(return_value=("15.0.15", {"login": "admin"}))
             client.ensure_user_repository = Mock(return_value=(
                 {"full_name": "alice/demo", "clone_url": "http://localhost/alice/demo.git"}, True
