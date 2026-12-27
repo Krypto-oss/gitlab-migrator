@@ -9,6 +9,7 @@ from gitlab_migrator.db_mapping import map_database_to_manifests
 
 
 class DatabaseMappingTests(unittest.TestCase):
+    """Regression tests for PostgreSQL COPY end-of-data markers and mappings."""
     def _archive(self, target: Path):
         sql = b"""--
 -- PostgreSQL database dump
