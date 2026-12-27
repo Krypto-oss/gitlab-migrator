@@ -9,7 +9,7 @@ from .archive import extract_auxiliary_archives, extract_repository_payloads, in
 from .db_mapping import map_database_to_manifests, write_database_mapping
 from .extended import (
     build_migration_plan, migrate_lfs, migrate_merge_requests,
-    migrate_snippets, migrate_wikis, validate_lfs_preflight,
+    migrate_snippets, migrate_wikis, validate_destination_names, validate_lfs_preflight,
 )
 from .forgejo import ForgejoClient, migrate_repositories
 from .gitaly import reconstruct
@@ -117,7 +117,8 @@ def run_pipeline(
     else:
         if forgejo is None:
             raise ValueError("Forgejo client is required when dry_run=False")
-        emit("preflight", "Checking Git LFS availability and verifying all referenced LFS objects before destination writes")
+        emit("preflight", "Checking destination naming and Git LFS integrity before destination writes")
+        result["stages"]["destination_name_preflight"] = validate_destination_names(mapping_report)
         result["stages"]["lfs_preflight"] = validate_lfs_preflight(
             mapping_report, root / "bare", root / "auxiliary" / "lfs"
         )
