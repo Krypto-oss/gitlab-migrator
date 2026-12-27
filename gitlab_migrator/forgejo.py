@@ -149,3 +149,137 @@ class ForgejoClient:
                     ["git", "remote", "remove", "forgejo-migration"],
                     cwd=repo, env=env, check=False, capture_output=True, text=True,
                 )
+
+
+def _forgejo_slug(value: str) -> str:
+    import re
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", value.strip()).strip(".-").lower()
+    if not slug:
+        raise ValueError(f"Cannot convert GitLab path to a Forgejo name: {value!r}")
+    return slug[:100]
+
+
+def migrate_repositories(
+    mapping: dict,
+    bare_root: str | Path,
+    client: ForgejoClient,
+    progress=None,
+) -> dict:
+    """Create/reuse Forgejo orgs and repos, then push reconstructed branches/tags.
+
+    Group projects are placed in an organization named after their top-level
+    GitLab group. Nested group path segments are flattened into the repo slug.
+    User-owned projects are placed under the authenticated Forgejo user.
+    """
+    version, current_user = client.check()
+    if not isinstance(current_user, dict) or not current_user.get("login"):
+        raise ForgejoAPIError("Forgejo token must identify the current user")
+    login = str(current_user["login"])
+    namespaces = {int(item["id"]): item for item in mapping.get("namespaces", [])
+                  if item.get("id") is not None}
+    root_for: dict[int, int] = {}
+
+    def root_namespace(namespace_id: int) -> int:
+        if namespace_id in root_for:
+            return root_for[namespace_id]
+        current, seen = namespace_id, set()
+        while current in namespaces and current not in seen:
+            seen.add(current)
+            parent = namespaces[current].get("parent_id")
+            if parent in (None, ""):
+                break
+            try:
+                current = int(parent)
+            except (TypeError, ValueError):
+                break
+        root_for[namespace_id] = current
+        return current
+
+    org_cache: dict[str, dict] = {}
+    created_orgs: list[str] = []
+    created_repos: list[str] = []
+    reused_repos: list[str] = []
+    pushed_repos: list[str] = []
+    skipped_repos: list[dict] = []
+    bare = Path(bare_root).resolve()
+
+    for index, project in enumerate(mapping.get("projects", []), start=1):
+        namespace_id = project.get("namespace_id")
+        namespace = namespaces.get(int(namespace_id)) if namespace_id is not None else None
+        storage = str(project.get("repository_storage") or "default")
+        repository_path = str(project.get("repository_path") or "")
+        local_repo = bare / storage / repository_path
+        if not local_repo.is_dir():
+            # A non-default storage name can differ in the bundle directory
+            # even when the database column is empty; search exact relative path.
+            matches = list(bare.glob(f"*/{repository_path}"))
+            if len(matches) == 1:
+                local_repo = matches[0]
+            else:
+                skipped_repos.append({"project_id": project.get("id"), "reason": "reconstructed repository not found"})
+                continue
+
+        if namespace is not None:
+            root_id = root_namespace(int(namespace_id))
+            root_ns = namespaces.get(root_id, namespace)
+            is_group = str(root_ns.get("type") or "").lower() == "group"
+            if is_group:
+                org = _forgejo_slug(str(root_ns.get("path") or root_ns.get("name") or "gitlab"))
+                if org not in org_cache:
+                    org_data, was_created = client.ensure_organization(
+                        org, str(root_ns.get("name") or org),
+                        str(root_ns.get("description") or ""),
+                    )
+                    org_cache[org] = org_data
+                    if was_created:
+                        created_orgs.append(org)
+                full_ns = str(project.get("namespace_path") or "")
+                segments = [part for part in full_ns.split("/") if part]
+                root_path = str(root_ns.get("path") or root_ns.get("name") or "")
+                try:
+                    root_index = segments.index(root_path)
+                    nested = segments[root_index + 1:]
+                except ValueError:
+                    nested = segments[1:]
+                repo_parts = nested + [str(project.get("path") or project.get("id"))]
+                owner, repo_name, is_org = org, _forgejo_slug("-".join(repo_parts)), True
+            else:
+                owner = login
+                full_ns = str(project.get("namespace_path") or "")
+                repo_parts = [part for part in full_ns.split("/") if part]
+                repo_parts = repo_parts[1:] + [str(project.get("path") or project.get("id"))]
+                repo_name, is_org = _forgejo_slug("-".join(repo_parts)), False
+        else:
+            owner, repo_name, is_org = login, _forgejo_slug(str(project.get("path") or project.get("id"))), False
+
+        visibility = str(project.get("visibility_level") or "0")
+        private = visibility != "20"
+        repo_data, was_created = client.ensure_repository(
+            owner, repo_name, str(project.get("description") or ""), private,
+            project.get("default_branch"), organization=is_org,
+        )
+        full_name = str(repo_data.get("full_name") or f"{owner}/{repo_name}")
+        if was_created:
+            created_repos.append(full_name)
+        else:
+            reused_repos.append(full_name)
+
+        clone_url = repo_data.get("clone_url") or (
+            client.config.url.rstrip("/") + "/" + urllib.parse.quote(owner, safe="") +
+            "/" + urllib.parse.quote(repo_name, safe="")
+        )
+        if progress:
+            progress("push", f"Pushing {index}/{len(mapping.get('projects', []))}: {full_name}")
+        client.push_repository(local_repo, str(clone_url), login)
+        pushed_repos.append(full_name)
+
+    return {
+        "forgejo_version": version,
+        "authenticated_user": login,
+        "organizations_created": created_orgs,
+        "repositories_created": created_repos,
+        "repositories_reused": reused_repos,
+        "repositories_pushed": pushed_repos,
+        "repositories_skipped": skipped_repos,
+        "note": "Push transfers Git branches and tags. Existing remote-only refs are not deleted; user accounts, snippets, wikis, LFS objects, and merge requests are handled by separate stages.",
+    }
