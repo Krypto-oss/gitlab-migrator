@@ -46,6 +46,47 @@ def _load_user_mapping(root: Path, users: list[dict]) -> list[dict]:
 
 
 
+def _required_user_ids(mapping: dict) -> set[int]:
+    namespaces = {
+        int(item["id"]): item for item in mapping.get("namespaces", [])
+        if item.get("id") is not None
+    }
+    required = set()
+
+    def root_namespace(ident):
+        current, seen = int(ident), set()
+        while current in namespaces and current not in seen:
+            seen.add(current)
+            parent = namespaces[current].get("parent_id")
+            if parent in (None, ""):
+                break
+            try:
+                current = int(parent)
+            except (TypeError, ValueError):
+                break
+        return namespaces.get(current, namespaces.get(int(ident)))
+
+    for project in mapping.get("projects", []):
+        namespace_id = project.get("namespace_id")
+        namespace = namespaces.get(int(namespace_id)) if namespace_id is not None else None
+        root = root_namespace(namespace_id) if namespace is not None else None
+        if root is not None and str(root.get("type") or "").lower() == "group":
+            continue
+        owner_id = (namespace or {}).get("owner_id") or project.get("creator_id")
+        try:
+            if owner_id is not None:
+                required.add(int(owner_id))
+        except (TypeError, ValueError):
+            pass
+    for snippet in mapping.get("snippets", []):
+        try:
+            if snippet.get("author_id") is not None:
+                required.add(int(snippet["author_id"]))
+        except (TypeError, ValueError):
+            pass
+    return required
+
+
 def run_pipeline(
     archive: str | Path,
     work_dir: str | Path,
@@ -153,6 +194,7 @@ def run_pipeline(
         result["stages"]["users"] = provision_users(
             user_mapping, forgejo, root / "user-credentials.json",
             progress=lambda stage, message: emit(stage, message),
+            required_user_ids=_required_user_ids(mapping_report),
         )
         result["destination_writes_performed"] = bool(result["stages"]["users"]["users_created"])
 
