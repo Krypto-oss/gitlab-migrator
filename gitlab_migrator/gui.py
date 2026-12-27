@@ -40,7 +40,7 @@ class MigratorApp(ctk.CTk):
             row=0, column=0, padx=24, pady=(22, 4), sticky="w")
         ctk.CTkLabel(
             self,
-            text="One workflow for local backup extraction and destination readiness",
+            text="One workflow: extract, map, create Forgejo repositories, and push Git refs",
             text_color=("gray35", "gray70"),
         ).grid(row=1, column=0, padx=26, pady=(0, 16), sticky="w")
 
@@ -64,12 +64,12 @@ class MigratorApp(ctk.CTk):
         self.disclaimer.insert(
             "1.0",
             "CURRENT PIPELINE SCOPE\n"
-            "This release runs archive inspection, manifest validation, repository payload "
-            "extraction, supported full-bundle reconstruction, LFS/uploads archive extraction, "
-            "and Forgejo connectivity checks. It does NOT yet create Forgejo users, groups, "
-            "repositories, snippets, LFS objects, or pull requests. Database identity mapping "
-            "and incremental bundle chains are also not implemented. The app will not claim "
-            "that a migration is complete or write to Forgejo.",
+            "This app reads the local GitLab backup and database dump, validates manifests, "
+            "reconstructs supported full Git bundle snapshots, extracts LFS/uploads archives, "
+            "creates or reuses Forgejo organizations and repositories, then pushes branches "
+            "and tags. It does NOT yet migrate user accounts, standalone snippets, LFS objects, "
+            "wikis, or merge requests. Incremental Gitaly bundle chains are not yet supported. "
+            "The app asks for confirmation before making destination changes.",
         )
         self.disclaimer.configure(state="disabled")
 
@@ -77,7 +77,7 @@ class MigratorApp(ctk.CTk):
         controls.grid(row=4, column=0, padx=22, pady=8, sticky="ew")
         controls.grid_columnconfigure(0, weight=1)
         self.run_button = ctk.CTkButton(
-            controls, text="Run extraction & readiness pipeline",
+            controls, text="Run migration: extract, create & push",
             height=42, font=ctk.CTkFont(size=15, weight="bold"),
             command=self._start,
         )
@@ -141,7 +141,7 @@ class MigratorApp(ctk.CTk):
             messagebox.showerror("Invalid Forgejo URL", "Enter an absolute http(s) Forgejo URL.")
             return
 
-        os.environ["FORGEJO_URL"] = url.rstrip("/")
+        if not messagebox.askyesno(\n            "Confirm Forgejo changes",\n            "This will create or reuse organizations and repositories on the Forgejo server, then push Git branches and tags.\\n\\nExisting repositories may receive new refs, but remote-only refs will not be deleted. Continue?",\n        ):\n            return\n\n        os.environ["FORGEJO_URL"] = url.rstrip("/")
         if token:
             os.environ["FORGEJO_TOKEN"] = token
         else:
@@ -173,7 +173,7 @@ class MigratorApp(ctk.CTk):
                     self._log(payload)
                 elif kind == "done":
                     self._log(f"Pipeline finished. Report: {payload['report_path']}")
-                    self._log("Extraction/readiness completed; destination migration is NOT complete.")
+                    self._log("Repository creation and Git ref push stages completed. Check the report for skipped items and remaining migration categories.")
                     self.progress.stop()
                     self.run_button.configure(state="normal")
                     messagebox.showinfo(
