@@ -67,6 +67,20 @@ def validate_destination_names(mapping: dict, user_mapping: list[dict] | None = 
         for item in (user_mapping or [])
         if item.get("gitlab_user_id") is not None
     }
+    username_owners = {}
+    email_owners = {}
+    for item in (user_mapping or []):
+        username = str(item.get("forgejo_username") or "").strip().lower()
+        email = str(item.get("email") or "").strip().lower()
+        ident = item.get("gitlab_user_id")
+        if username:
+            if username in username_owners and username_owners[username] != ident:
+                raise ValueError(f"Multiple GitLab users map to Forgejo username '{username}'")
+            username_owners[username] = ident
+        if email:
+            if email in email_owners and email_owners[email] != ident:
+                raise ValueError(f"Multiple GitLab users share email address '{email}'")
+            email_owners[email] = ident
     names, org_sources, planned = {}, {}, []
     for project in mapping.get("projects", []):
         namespace_id = project.get("namespace_id")
@@ -97,7 +111,7 @@ def validate_destination_names(mapping: dict, user_mapping: list[dict] | None = 
             owner = mapped_users.get(owner_id) or f"<unmapped-user-{owner_id}>"
             repo = _forgejo_slug(str(project.get("path") or project.get("id")))
         if owner.startswith("<unmapped-user-"):
-            raise ValueError(f"No Forgejo username mapping exists for source owner of project/snippet {project.get('id') if 'project' in locals() else snippet.get('id')}")
+            raise ValueError(f"No Forgejo username mapping exists for GitLab project {project.get('id')}")
         key = f"{owner.lower()}/{repo.lower()}"
         if key in names:
             raise ValueError(f"Forgejo destination collision: projects {names[key]} and {project.get('id')} both map to {key}")
@@ -108,6 +122,8 @@ def validate_destination_names(mapping: dict, user_mapping: list[dict] | None = 
         repo = _forgejo_slug(f"gitlab-snippet-{snippet.get('id')}")
         owner_id = int(snippet.get("author_id") or 0)
         owner = mapped_users.get(owner_id) or f"<unmapped-user-{owner_id}>"
+        if owner.startswith("<unmapped-user-"):
+            raise ValueError(f"No Forgejo username mapping exists for GitLab snippet {snippet.get('id')}")
         key = f"{owner.lower()}/{repo}"
         if key in names:
             raise ValueError(f"Forgejo destination collision: snippet {snippet.get('id')} conflicts with {names[key]} at {key}")
