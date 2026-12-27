@@ -39,7 +39,11 @@ class IncrementalBundleTests(unittest.TestCase):
             subprocess.run(["git", "bundle", "create", str(second_bundle),
                             "refs/heads/main", "^" + first],
                            cwd=work, check=True, capture_output=True)
-            (payload / "002.refs").write_text(f"{second} refs/heads/main\n")
+            # GitLab's refs snapshot can include HEAD. It is a pseudo-ref,
+            # not an ordinary ref returned by git show-ref.
+            (payload / "002.refs").write_text(
+                f"{second} refs/heads/main\n{second} HEAD\n"
+            )
 
             repos = reconstruct(root / "payload", root / "bare")
             self.assertEqual(len(repos), 1)
